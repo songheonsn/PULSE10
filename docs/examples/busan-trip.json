@@ -1,0 +1,474 @@
+{
+  "description": "부산 2박 3일 테스트 데이터. 장소 ID, 운영시간과 이동시간은 개발용 가정입니다.",
+  "user": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "created_at": "2026-12-10T08:00:00Z"
+  },
+  "before_generation": {
+    "trip": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "city_name": "부산",
+      "city_lat": 35.1796,
+      "city_lng": 129.0756,
+      "start_date": "2026-12-18",
+      "end_date": "2026-12-20",
+      "party_size": 2,
+      "day_start_time": "11:00",
+      "day_end_time": "17:00",
+      "place_count_status": "ok",
+      "place_count_message": null,
+      "last_routed_at": null,
+      "saved_at": null,
+      "created_at": "2026-12-10T08:00:00Z",
+      "updated_at": "2026-12-10T08:00:00Z"
+    },
+    "places": [
+      {
+        "id": "00000000-0000-4000-8000-000000000011",
+        "provider_place_id": "sample-busan-1",
+        "name": "해운대 해수욕장",
+        "category": "관광지",
+        "address": "부산광역시",
+        "lat": 35.1587,
+        "lng": 129.1603,
+        "opening_hours": {
+          "fri": [
+            {
+              "opens_at": "10:00",
+              "closes_at": "17:00"
+            }
+          ]
+        },
+        "fetched_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "provider_place_id": "sample-busan-2",
+        "name": "해운대 블루라인파크",
+        "category": "관광지",
+        "address": "부산광역시",
+        "lat": 35.1598,
+        "lng": 129.1702,
+        "opening_hours": {
+          "fri": [
+            {
+              "opens_at": "10:00",
+              "closes_at": "17:00"
+            }
+          ],
+          "sat": [
+            {
+              "opens_at": "10:00",
+              "closes_at": "17:00"
+            }
+          ]
+        },
+        "fetched_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000013",
+        "provider_place_id": "sample-busan-3",
+        "name": "광안리 해변",
+        "category": "관광지",
+        "address": "부산광역시",
+        "lat": 35.1532,
+        "lng": 129.1187,
+        "opening_hours": {
+          "sat": [
+            {
+              "opens_at": "10:00",
+              "closes_at": "17:00"
+            }
+          ]
+        },
+        "fetched_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000014",
+        "provider_place_id": "sample-busan-4",
+        "name": "감천문화마을",
+        "category": "관광지",
+        "address": "부산광역시",
+        "lat": 35.0975,
+        "lng": 129.0106,
+        "opening_hours": {
+          "sat": [
+            {
+              "opens_at": "10:00",
+              "closes_at": "17:00"
+            }
+          ]
+        },
+        "fetched_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000015",
+        "provider_place_id": "sample-busan-5",
+        "name": "자갈치시장",
+        "category": "시장",
+        "address": "부산광역시",
+        "lat": 35.0967,
+        "lng": 129.0305,
+        "opening_hours": {
+          "sun": [
+            {
+              "opens_at": "10:00",
+              "closes_at": "17:00"
+            }
+          ]
+        },
+        "fetched_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000016",
+        "provider_place_id": "sample-busan-6",
+        "name": "흰여울문화마을",
+        "category": "관광지",
+        "address": "부산광역시",
+        "lat": 35.0789,
+        "lng": 129.0454,
+        "opening_hours": {
+          "sun": [
+            {
+              "opens_at": "10:00",
+              "closes_at": "17:00"
+            }
+          ]
+        },
+        "fetched_at": "2026-12-10T08:00:00Z"
+      }
+    ],
+    "trip_places": [
+      {
+        "id": "00000000-0000-4000-8000-000000000021",
+        "trip_id": "00000000-0000-4000-8000-000000000002",
+        "place_id": "00000000-0000-4000-8000-000000000011",
+        "list_no": 1,
+        "is_pinned": true,
+        "added_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000022",
+        "trip_id": "00000000-0000-4000-8000-000000000002",
+        "place_id": "00000000-0000-4000-8000-000000000012",
+        "list_no": 2,
+        "is_pinned": false,
+        "added_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000023",
+        "trip_id": "00000000-0000-4000-8000-000000000002",
+        "place_id": "00000000-0000-4000-8000-000000000013",
+        "list_no": 3,
+        "is_pinned": false,
+        "added_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "trip_id": "00000000-0000-4000-8000-000000000002",
+        "place_id": "00000000-0000-4000-8000-000000000014",
+        "list_no": 4,
+        "is_pinned": true,
+        "added_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000025",
+        "trip_id": "00000000-0000-4000-8000-000000000002",
+        "place_id": "00000000-0000-4000-8000-000000000015",
+        "list_no": 5,
+        "is_pinned": false,
+        "added_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000026",
+        "trip_id": "00000000-0000-4000-8000-000000000002",
+        "place_id": "00000000-0000-4000-8000-000000000016",
+        "list_no": 6,
+        "is_pinned": false,
+        "added_at": "2026-12-10T08:00:00Z"
+      }
+    ],
+    "itinerary_items": []
+  },
+  "generated": {
+    "ok": true,
+    "draft": {
+      "trip": {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "user_id": "00000000-0000-4000-8000-000000000001",
+        "city_name": "부산",
+        "city_lat": 35.1796,
+        "city_lng": 129.0756,
+        "start_date": "2026-12-18",
+        "end_date": "2026-12-20",
+        "party_size": 2,
+        "day_start_time": "11:00",
+        "day_end_time": "17:00",
+        "place_count_status": "ok",
+        "place_count_message": null,
+        "last_routed_at": "2026-12-10T08:10:00Z",
+        "saved_at": null,
+        "created_at": "2026-12-10T08:00:00Z",
+        "updated_at": "2026-12-10T08:10:00Z"
+      },
+      "places": [
+        {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "provider_place_id": "sample-busan-1",
+          "name": "해운대 해수욕장",
+          "category": "관광지",
+          "address": "부산광역시",
+          "lat": 35.1587,
+          "lng": 129.1603,
+          "opening_hours": {
+            "fri": [
+              {
+                "opens_at": "10:00",
+                "closes_at": "17:00"
+              }
+            ]
+          },
+          "fetched_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "provider_place_id": "sample-busan-2",
+          "name": "해운대 블루라인파크",
+          "category": "관광지",
+          "address": "부산광역시",
+          "lat": 35.1598,
+          "lng": 129.1702,
+          "opening_hours": {
+            "fri": [
+              {
+                "opens_at": "10:00",
+                "closes_at": "17:00"
+              }
+            ],
+            "sat": [
+              {
+                "opens_at": "10:00",
+                "closes_at": "17:00"
+              }
+            ]
+          },
+          "fetched_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000013",
+          "provider_place_id": "sample-busan-3",
+          "name": "광안리 해변",
+          "category": "관광지",
+          "address": "부산광역시",
+          "lat": 35.1532,
+          "lng": 129.1187,
+          "opening_hours": {
+            "sat": [
+              {
+                "opens_at": "10:00",
+                "closes_at": "17:00"
+              }
+            ]
+          },
+          "fetched_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000014",
+          "provider_place_id": "sample-busan-4",
+          "name": "감천문화마을",
+          "category": "관광지",
+          "address": "부산광역시",
+          "lat": 35.0975,
+          "lng": 129.0106,
+          "opening_hours": {
+            "sat": [
+              {
+                "opens_at": "10:00",
+                "closes_at": "17:00"
+              }
+            ]
+          },
+          "fetched_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000015",
+          "provider_place_id": "sample-busan-5",
+          "name": "자갈치시장",
+          "category": "시장",
+          "address": "부산광역시",
+          "lat": 35.0967,
+          "lng": 129.0305,
+          "opening_hours": {
+            "sun": [
+              {
+                "opens_at": "10:00",
+                "closes_at": "17:00"
+              }
+            ]
+          },
+          "fetched_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "provider_place_id": "sample-busan-6",
+          "name": "흰여울문화마을",
+          "category": "관광지",
+          "address": "부산광역시",
+          "lat": 35.0789,
+          "lng": 129.0454,
+          "opening_hours": {
+            "sun": [
+              {
+                "opens_at": "10:00",
+                "closes_at": "17:00"
+              }
+            ]
+          },
+          "fetched_at": "2026-12-10T08:00:00Z"
+        }
+      ],
+      "trip_places": [
+        {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "place_id": "00000000-0000-4000-8000-000000000011",
+          "list_no": 1,
+          "is_pinned": true,
+          "added_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000022",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "place_id": "00000000-0000-4000-8000-000000000012",
+          "list_no": 2,
+          "is_pinned": false,
+          "added_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000023",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "place_id": "00000000-0000-4000-8000-000000000013",
+          "list_no": 3,
+          "is_pinned": false,
+          "added_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000024",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "place_id": "00000000-0000-4000-8000-000000000014",
+          "list_no": 4,
+          "is_pinned": true,
+          "added_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000025",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "place_id": "00000000-0000-4000-8000-000000000015",
+          "list_no": 5,
+          "is_pinned": false,
+          "added_at": "2026-12-10T08:00:00Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000026",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "place_id": "00000000-0000-4000-8000-000000000016",
+          "list_no": 6,
+          "is_pinned": false,
+          "added_at": "2026-12-10T08:00:00Z"
+        }
+      ],
+      "itinerary_items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000031",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "trip_place_id": "00000000-0000-4000-8000-000000000021",
+          "day_no": 1,
+          "seq": 1,
+          "arrive_time": "11:00",
+          "stay_minutes": 60,
+          "travel_mode": null,
+          "travel_minutes": null,
+          "recalculated": false
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000032",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "trip_place_id": "00000000-0000-4000-8000-000000000022",
+          "day_no": 1,
+          "seq": 2,
+          "arrive_time": "12:20",
+          "stay_minutes": 80,
+          "travel_mode": "walk",
+          "travel_minutes": 20,
+          "recalculated": false
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000033",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "trip_place_id": "00000000-0000-4000-8000-000000000023",
+          "day_no": 2,
+          "seq": 1,
+          "arrive_time": "11:00",
+          "stay_minutes": 60,
+          "travel_mode": null,
+          "travel_minutes": null,
+          "recalculated": false
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000034",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "trip_place_id": "00000000-0000-4000-8000-000000000024",
+          "day_no": 2,
+          "seq": 2,
+          "arrive_time": "12:55",
+          "stay_minutes": 90,
+          "travel_mode": "bus",
+          "travel_minutes": 55,
+          "recalculated": false
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000035",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "trip_place_id": "00000000-0000-4000-8000-000000000025",
+          "day_no": 3,
+          "seq": 1,
+          "arrive_time": "11:00",
+          "stay_minutes": 60,
+          "travel_mode": null,
+          "travel_minutes": null,
+          "recalculated": false
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000036",
+          "trip_id": "00000000-0000-4000-8000-000000000002",
+          "trip_place_id": "00000000-0000-4000-8000-000000000026",
+          "day_no": 3,
+          "seq": 2,
+          "arrive_time": "12:35",
+          "stay_minutes": 75,
+          "travel_mode": "bus",
+          "travel_minutes": 35,
+          "recalculated": false
+        }
+      ]
+    }
+  },
+  "manual_edit_example": {
+    "kind": "move",
+    "trip_place_id": "00000000-0000-4000-8000-000000000022",
+    "to_day_no": 2,
+    "to_seq": 2
+  },
+  "saved_card": {
+    "trip_id": "00000000-0000-4000-8000-000000000002",
+    "city_name": "부산",
+    "start_date": "2026-12-18",
+    "end_date": "2026-12-20",
+    "party_size": 2,
+    "day_count": 3,
+    "place_count": 6,
+    "pin_count": 2,
+    "saved_at": "2026-12-10T08:15:00Z"
+  }
+}
