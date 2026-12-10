@@ -1,0 +1,18 @@
+# 의존성 (npm ci로 다시 설치)
+/node_modules
+
+# Next.js 빌드 생성물
+/.next/
+/out/
+/build
+next-env.d.ts
+*.tsbuildinfo
+
+# 환경 변수와 비밀 키 (커밋 금지, 예시 파일만 허용)
+.env*
+!.env.example
+
+# 로그와 OS·도구 파일
+npm-debug.log*
+.DS_Store
+.vercel

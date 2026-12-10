@@ -2,9 +2,33 @@
 
 여행자가 가고 싶은 장소와 꼭 갈 곳을 직접 고르면, 이동시간·교통수단·운영시간을 고려해 일자별 동선을 짜 주는 모바일 우선 여행 플래너입니다. 사용자는 장소를 추가·삭제한 뒤 동선을 다시 짜거나, 방문 순서와 시각을 직접 수정하고 일정을 저장할 수 있습니다.
 
-## 시작하기
+## 앱 실행
 
-현재 저장소의 개발 문서는 아래 순서대로 읽으면 됩니다. 앱 실행 명령은 프로젝트 초기 세팅 PR에서 이 README에 추가합니다.
+기술 스택은 Next.js(App Router) + TypeScript + npm입니다. Node.js 20.9 이상이 필요합니다(`node -v`로 확인).
+
+| 명령 | 언제 실행하나 | 하는 일 |
+|---|---|---|
+| `npm ci` | 저장소를 처음 받았을 때, `git pull` 후 `package-lock.json`이 바뀌었을 때 | `package-lock.json`에 적힌 버전 그대로 의존성을 설치합니다. 세 사람이 같은 버전을 쓰게 됩니다. |
+| `npm run dev` | 개발하면서 화면을 볼 때 | 개발 서버를 켭니다. 브라우저에서 http://localhost:3000 을 엽니다. 파일을 저장하면 화면이 자동으로 바뀌고, 끌 때는 터미널에서 `Ctrl + C`를 누릅니다. |
+| `npm run typecheck` | 커밋 전에 | 타입 오류만 빠르게 검사합니다. |
+| `npm run build` | PR을 올리기 전에 | 배포용으로 빌드하며 타입 검사도 함께 합니다. 여기서 실패하면 PR에 올리지 않습니다. |
+
+- 새 패키지는 `npm install <패키지>`로 추가하고, 바뀐 `package.json`과 `package-lock.json`을 함께 커밋합니다.
+- `node_modules/`, `.next/` 같은 생성물과 `.env*` 파일은 `.gitignore`로 Git에서 제외합니다. 비밀 키는 커밋하지 않습니다.
+- 첫 화면은 API 키 없이 [부산 샘플](docs/examples/busan-trip.json)의 `generated.draft`를 표시합니다.
+
+### 코드 위치
+
+| 위치 | 내용 |
+|---|---|
+| `src/app/` | 화면(App Router). `page.tsx`가 첫 화면 |
+| `src/types/` | 공통 타입. `schema.ts`는 [데이터 스키마](docs/schema.md), `contracts.ts`는 [연동 규격](docs/contracts.md)과 필드가 같습니다. `import type { TripDraft } from "@/types"`로 불러옵니다. |
+| `src/lib/sample.ts` | 부산 샘플을 공통 타입으로 불러오는 `busanSample` |
+| `src/lib/trip.ts` | 일차별 묶기, 날짜·시각 표시 같은 화면 공통 계산 |
+
+## 문서
+
+현재 저장소의 개발 문서는 아래 순서대로 읽으면 됩니다.
 
 | 파일 | 내용 |
 |---|---|
@@ -13,6 +37,7 @@
 | [데이터 스키마](docs/schema.md) | 테이블 5개와 저장·수정 규칙 |
 | [연동 규격](docs/contracts.md) | 담당 범위 사이에서 주고받는 데이터와 함수 |
 | [부산 여행 샘플](docs/examples/busan-trip.json) | 외부 API 없이 세 범위를 맞춰 볼 수 있는 공통 데이터 |
+| [화면 흐름과 표시 규칙](docs/design.md) | S1~S7 흐름, 날짜 탭·지도 핀·타임라인 공통 규칙(초안) |
 
 ## 세 작업 범위
 
