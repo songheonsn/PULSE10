@@ -1,17 +1,19 @@
 /**
- * S3 일정 확인 (F-07). 공통 타입 TripDraft 하나를 입력으로 받는다.
+ * S3 일정 확인 (F-07 날짜 탭·타임라인, F-08 지도). 공통 타입 TripDraft 하나를 입력으로 받는다.
  * 지금은 부산 샘플을 넣고, F-05 연동 후에는 generateItinerary 성공 결과의 draft를 그대로 넘긴다.
  *
  * 날짜 탭(DayTabs)과 타임라인(DayTimeline)은 S6에서도 같은 방식으로 재사용한다.
- * 선택한 날짜(selectedDayNo)는 F-08 지도도 함께 받아 같은 날짜를 표시한다.
+ * 선택한 날짜(selectedDayNo) 하나로 타임라인과 지도(TripMap)를 함께 바꾼다.
  */
 "use client";
 
 import { useId, useMemo, useState } from "react";
 import type { TripDraft } from "@/types";
+import { getDayMarkers } from "@/lib/map";
 import { formatDateShort, formatTripLength, getListedPlaces, groupByDay } from "@/lib/trip";
 import { DayTabs, dayPanelId, dayTabId } from "./DayTabs";
 import { DayTimeline } from "./DayTimeline";
+import { TripMap } from "./TripMap";
 
 interface TripReviewProps {
   draft: TripDraft;
@@ -66,6 +68,13 @@ export function TripReview({ draft }: TripReviewProps) {
             aria-labelledby={dayTabId(idPrefix, selectedDay.day_no)}
             className="day"
           >
+            <TripMap
+              markers={getDayMarkers(selectedDay)}
+              center={{ lat: trip.city_lat, lng: trip.city_lng }}
+              showRoute
+              label={`${selectedDay.day_no}일차 방문 순서 지도`}
+              emptyMessage="이 날은 배치된 장소가 없습니다."
+            />
             <DayTimeline day={selectedDay} />
           </div>
         </section>
