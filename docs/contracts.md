@@ -1,0 +1,39 @@
+# 화면·계산·저장 연동 규격
+
+함수명은 팀이 구현에서 사용할 공통 이름이다. 표현은 언어에 독립적이며, 각 호출은 같은 앱 내 서비스 함수나 API로 구현할 수 있다. [부산 샘플](examples/busan-trip.json)은 이 계약의 `TripDraft` 입력과 출력 예시다.
+
+## 공통 데이터
+
+| 이름 | 값 |
+|---|---|
+| `TripDraft` | `trip`은 여행 한 개, `places`는 담은 목록에 연결된 장소 정보 배열, `trip_places`는 관계·핀 목록, `itinerary_items`는 현재 방문 순서 배열이다. 각 행의 키는 [스키마](schema.md)를 따른다. |
+| `ScheduleResult` | 성공은 `{ ok: true, draft }`, 실패는 `{ ok: false, code, message }`. 계산·저장 실패 시 호출한 화면이 이전 초안과 입력을 유지한다. |
+| `ManualEdit` | 순서 수정은 `{ kind: "move", trip_place_id, to_day_no, to_seq }`. 시각 수정은 `{ kind: "time", trip_place_id, arrive_time }`. `to_seq`는 이동 후 목록의 1부터 시작하는 위치다. |
+| `TravelLeg` | `travel_mode`, `travel_minutes`. 이동 서비스에 출발지·목적지 좌표와 여행지 현지 출발 일시를 전달해 얻는다. |
+| `SavedTripCard` | `trip_id`, `city_name`, `start_date`, `end_date`, `party_size`, `day_count`, `place_count`, `pin_count`, `saved_at`. |
+
+`day_no`는 여행 시작일을 1일차로 잡고, 이동 분은 해당 방문 항목으로 들어오는 구간을 뜻한다. 시각은 여행지 기준 HH:MM, 저장·생성 타임스탬프는 UTC ISO 8601로 교환한다.
+
+## 누가 무엇을 제공하는가
+
+| 제공 범위 | 호출 이름 | 호출하는 화면과 동작 |
+|---|---|---|
+| F-01~F-06 | `createTripDraft(tripInput)` | S1 입력 검증 후 S2에서 사용할 새 초안 생성 |
+| F-01~F-06 | `searchPlaces(query, city)`, `addPlace(draft, place)`, `removePlace(draft, tripPlaceId)`, `setPlacePinned(draft, tripPlaceId, pinned)` | S2와 S4에서 공통 사용. 장소 ID와 여행에 담은 장소 ID를 구분한다. 변경된 초안을 반환한다. |
+| F-01~F-06 | `generateItinerary(draft)` | S2가 최초 생성에 사용하고 F-14가 재구성을 위해 재사용한다. 유효한 결과가 나오면 `itinerary_items`, `last_routed_at`, 장소 수 상태가 갱신된 초안을 반환한다. |
+| F-01~F-06 | `getTravelLeg(from, to, departureLocalDateTime)` | F-05·F-14의 자동 계산과 F-13의 수동 재계산에서 공유한다. 실제 이동 제공자 연동 전에는 개발용 고정값을 사용한다. |
+| F-07~F-11 | S3의 날짜별 타임라인·지도, S4의 장소 편집 | 날짜 탭·타임라인의 표시 로직은 S6에서도 재사용한다. F-06의 상태·문구는 첫 범위에서 계산하고, 배너 표시와 이동 연결은 S3 담당 범위가 구현한다. |
+| F-12~F-17 | `applyManualEdit(draft, edit)` | S5가 호출한다. 성공 시 영향받은 날짜의 일정이 반영된 초안을 반환한다. |
+| F-12~F-17 | `rebuildItinerary(draft)` | S4가 호출한다. 현재 장소 목록과 핀 상태를 받아 `generateItinerary`를 호출하고, 성공 결과는 S6에서 표시한다. |
+| F-12~F-17 | `saveTrip(draft)`, `listSavedTrips()`, `loadSavedTrip(tripId)` | S3·S6은 같은 저장 함수를 사용한다. S7은 카드 목록을 불러오고 선택한 저장본을 새 편집 초안으로 만들어 S3에 전달한다. |
+
+S3·S6에서 F-16을 호출하는 동안 중복 클릭을 막는다. 동일한 여행 ID의 반복 저장은 새 카드를 만들지 않는다. 화면 전체에서 여행 ID를 유지하며, 장소/핀을 편집할 때 `provider_place_id` 대신 `trip_places.id`를 사용한다.
+
+## 자동 생성과 수동 편집
+
+- 자동 생성과 재구성은 담은 장소만 사용한다. 각 날짜의 방문은 알려진 운영시간과 하루 범위 안에서 끝나야 하며 전날의 마지막 구간이 다음 날에 이어지지 않는다. 휴무 정보가 확인된 요일에는 배치하지 않는다. 운영시간이 없는 자료는 영업 확인으로 취급하지 않고, 해당 정보만으로 배치를 막지는 않는다.
+- 초기 동선 생성과 재구성은 AI 장소 수 판단에 같은 형태를 사용한다. `{ status: "ok" | "too_few" | "too_many", message: string | null }`을 검증한다. AI 호출 실패 시 생성된 동선은 보여주고 장소 수 배너는 생략한다. 이전의 배너를 새 결과에 이어 붙이지 않는다.
+- 유효한 배치가 없거나 핀을 전부 넣을 수 없으면 `NO_FEASIBLE_ROUTE`, 이동 서비스 오류면 `ROUTING_UNAVAILABLE`을 반환한다. 오류 메시지는 재시도 또는 장소 편집으로 이어지게 한다.
+- 수동으로 날짜를 옮기면 양쪽 날짜의 구간과 순서를 갱신한다. 시각을 직접 지정하면 그 항목의 시각을 유지하고 뒤 항목을 다시 계산한다. 지정 시각이 앞 방문 종료·이동시간 또는 운영시간과 맞지 않으면 `INVALID_EDIT`를 반환한다. 수동 결과를 전체 자동 재구성에 다시 넣지 않는다.
+- 장소 목록을 바꾼 채 재구성에 실패하면 마지막 유효한 경로와 작업 중 입력을 화면 상태에서 구분한다. 이전 경로를 새 장소 목록의 계산 결과로 표시하거나 저장하지 않는다.
+- 저장 실패 시 `SAVE_FAILED`와 재시도 메시지를 반환한다. S7에서 열 수 있는 내용은 마지막 저장에 성공한 결과다.
