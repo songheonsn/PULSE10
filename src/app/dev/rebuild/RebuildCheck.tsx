@@ -14,6 +14,7 @@ import {
   applyRebuildResult,
   createRebuildState,
   rebuildItinerary,
+  rebuildItineraryWith,
   startRebuild,
   type RebuildState,
 } from "@/lib/rebuild/rebuild-itinerary";
@@ -25,20 +26,19 @@ import styles from "./RebuildCheck.module.css";
 /** 샘플에서 담을 수 있는 장소 전체 */
 const CATALOG: Place[] = busanSample.generatedDraft.places;
 
-type GeneratorMode = "ok" | "no_feasible" | "routing_error" | "drop_pin";
+type GeneratorMode = "ok" | "no_feasible" | "routing_error" | "drop_pin" | "out_of_window";
 
 const MODE_LABEL: Record<GeneratorMode, string> = {
   ok: "정상 응답",
   no_feasible: "NO_FEASIBLE_ROUTE 반환",
   routing_error: "이동 서비스 예외 (→ ROUTING_UNAVAILABLE)",
   drop_pin: "핀 하나 빠진 성공 응답 (→ 검증 실패)",
+  out_of_window: "17:00을 넘긴 성공 응답 (→ 검증 실패)",
 };
 
-/** 확인용으로 F-05 응답을 바꿔 끼운다. 정상 응답은 F-05 연결 지점을 그대로 쓴다. */
-function generatorFor(mode: GeneratorMode): GenerateItinerary {
+/** 확인용으로 F-05 응답을 바꿔 끼운다. 정상 응답은 rebuildItinerary(draft)를 그대로 호출한다. */
+function generatorFor(mode: Exclude<GeneratorMode, "ok">): GenerateItinerary {
   switch (mode) {
-    case "ok":
-      return generateItinerary;
     case "no_feasible":
       return () => ({ ok: false, code: "NO_FEASIBLE_ROUTE", message: "조건에 맞는 동선을 찾지 못했어요. 장소나 핀을 바꿔 다시 시도해 주세요." });
     case "routing_error":
@@ -54,25 +54,37 @@ function generatorFor(mode: GeneratorMode): GenerateItinerary {
           draft: { ...result.draft, itinerary_items: result.draft.itinerary_items.filter((_, i) => i !== dropIndex) },
         };
       };
+    case "out_of_window":
+      return async (draft) => {
+        const result = await generateItinerary(draft);
+        if (!result.ok) return result;
+        const [first, ...rest] = result.draft.itinerary_items;
+        return { ok: true, draft: { ...result.draft, itinerary_items: [{ ...first, arrive_time: "16:30" }, ...rest] } };
+      };
   }
 }
 
 // ── 임시 S4 편집 (F-01~F-06 장소 편집 함수 대역) ──
+// 연동 규격과 같은 형태로 둔다: addPlace(draft, place), removePlace(draft, tripPlaceId),
+// setPlacePinned(draft, tripPlaceId, pinned). 편집 대상은 provider_place_id가 아니라 trip_places.id다.
 
-function togglePlace(draft: TripDraft, place: Place): TripDraft {
-  const existing = draft.trip_places.find((tp) => tp.place_id === place.id);
-  if (existing) {
-    const trip_places = draft.trip_places
-      .filter((tp) => tp.id !== existing.id)
-      .sort((a, b) => a.list_no - b.list_no)
-      .map((tp, i) => ({ ...tp, list_no: i + 1 }));
-    return {
-      ...draft,
-      places: draft.places.filter((p) => p.id !== place.id),
-      trip_places,
-      itinerary_items: draft.itinerary_items.filter((item) => item.trip_place_id !== existing.id),
-    };
-  }
+function removePlace(draft: TripDraft, tripPlaceId: string): TripDraft {
+  const removed = draft.trip_places.find((tp) => tp.id === tripPlaceId);
+  if (!removed) return draft;
+  const trip_places = draft.trip_places
+    .filter((tp) => tp.id !== tripPlaceId)
+    .sort((a, b) => a.list_no - b.list_no)
+    .map((tp, i) => ({ ...tp, list_no: i + 1 }));
+  return {
+    ...draft,
+    places: draft.places.filter((p) => p.id !== removed.place_id),
+    trip_places,
+    itinerary_items: draft.itinerary_items.filter((item) => item.trip_place_id !== tripPlaceId),
+  };
+}
+
+function addPlace(draft: TripDraft, place: Place): TripDraft {
+  if (draft.trip_places.some((tp) => tp.place_id === place.id)) return draft; // 같은 여행에 중복 담기 없음
   return {
     ...draft,
     places: [...draft.places, place],
@@ -90,10 +102,10 @@ function togglePlace(draft: TripDraft, place: Place): TripDraft {
   };
 }
 
-function togglePin(draft: TripDraft, tripPlaceId: string): TripDraft {
+function setPlacePinned(draft: TripDraft, tripPlaceId: string, pinned: boolean): TripDraft {
   return {
     ...draft,
-    trip_places: draft.trip_places.map((tp) => (tp.id === tripPlaceId ? { ...tp, is_pinned: !tp.is_pinned } : tp)),
+    trip_places: draft.trip_places.map((tp) => (tp.id === tripPlaceId ? { ...tp, is_pinned: pinned } : tp)),
   };
 }
 
@@ -124,7 +136,8 @@ export function RebuildCheck() {
     if (inFlight.current) return; // 중복 클릭 방지
     inFlight.current = true;
     setState(startRebuild);
-    const result = await rebuildItinerary(editingDraft, generatorFor(mode));
+    const result =
+      mode === "ok" ? await rebuildItinerary(editingDraft) : await rebuildItineraryWith(editingDraft, generatorFor(mode));
     setState((s) => applyRebuildResult(s, result));
     inFlight.current = false;
     if (result.ok) setView("s6");
@@ -166,7 +179,7 @@ export function RebuildCheck() {
                     type="checkbox"
                     checked={!!tripPlace}
                     disabled={pending}
-                    onChange={() => edit((d) => togglePlace(d, place))}
+                    onChange={() => edit((d) => (tripPlace ? removePlace(d, tripPlace.id) : addPlace(d, place)))}
                   />
                   <span className={`marker marker-list${tripPlace?.is_pinned ? " marker-pinned" : ""}`}>
                     {tripPlace ? tripPlace.list_no : "–"}
@@ -182,7 +195,7 @@ export function RebuildCheck() {
                     className={tripPlace.is_pinned ? styles.pinOn : styles.pinOff}
                     aria-pressed={tripPlace.is_pinned}
                     disabled={pending}
-                    onClick={() => edit((d) => togglePin(d, tripPlace.id))}
+                    onClick={() => edit((d) => setPlacePinned(d, tripPlace.id, !tripPlace.is_pinned))}
                   >
                     핀
                   </button>

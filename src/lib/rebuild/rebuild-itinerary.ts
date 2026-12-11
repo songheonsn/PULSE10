@@ -5,7 +5,8 @@
  * 결과가 현재 핀 장소를 모두 포함하는지 확인한 뒤 ScheduleResult로 돌려준다.
  */
 import type { ScheduleErrorCode, ScheduleResult, TripDraft } from "@/types";
-import { generateItinerary as defaultGenerateItinerary, type GenerateItinerary } from "./generate-itinerary";
+import { generateItinerary, type GenerateItinerary } from "./generate-itinerary";
+import { fitsVisitWindow, toMinutes } from "./schedule-rules";
 
 const RETRY_HINT = "다시 시도하거나 장소를 편집해 주세요.";
 
@@ -14,6 +15,7 @@ const RETRY_HINT = "다시 시도하거나 장소를 편집해 주세요.";
  * - 같은 여행이고, 담은 목록·핀 상태가 호출 시점과 같다.
  * - 현재 핀 장소가 모두 일정에 있다. (날짜·순서·시각은 재배치될 수 있다.)
  * - 일정 항목은 담은 장소만 가리킨다.
+ * - 각 방문·체류가 하루 범위(11:00~17:00)와 알려진 운영시간 안에 있다.
  */
 export function findRebuildProblem(input: TripDraft, output: TripDraft): string | null {
   if (output.trip.id !== input.trip.id) return "다른 여행의 결과가 돌아왔어요.";
@@ -32,19 +34,33 @@ export function findRebuildProblem(input: TripDraft, output: TripDraft): string 
   const missingPins = input.trip_places.filter((tp) => tp.is_pinned && !scheduled.has(tp.id));
   if (missingPins.length > 0) return `핀 장소 ${missingPins.length}곳을 일정에 넣지 못했어요.`;
 
+  const placeIdByTripPlaceId = new Map(input.trip_places.map((tp) => [tp.id, tp.place_id]));
+  const placeById = new Map(output.places.map((p) => [p.id, p]));
+  const outOfWindow = output.itinerary_items.filter((item) => {
+    const place = placeById.get(placeIdByTripPlaceId.get(item.trip_place_id) ?? "");
+    return !place || !fitsVisitWindow(output.trip, place, item.day_no, toMinutes(item.arrive_time), item.stay_minutes);
+  });
+  if (outOfWindow.length > 0) return `하루 시간이나 운영시간을 벗어난 방문이 ${outOfWindow.length}곳 있어요.`;
+
   return null;
 }
 
-export async function rebuildItinerary(
-  draft: TripDraft,
-  generateItinerary: GenerateItinerary = defaultGenerateItinerary,
-): Promise<ScheduleResult> {
+/** 연동 규격의 rebuildItinerary(draft). S4의 '동선 다시 짜기'가 호출한다. */
+export function rebuildItinerary(draft: TripDraft): Promise<ScheduleResult> {
+  return rebuildItineraryWith(draft, generateItinerary);
+}
+
+/**
+ * 계산 함수를 바꿔 끼울 수 있는 rebuildItinerary. 실패 흐름 확인용(/dev/rebuild)이며,
+ * 화면 연동에서는 위의 rebuildItinerary(draft)를 쓴다.
+ */
+export async function rebuildItineraryWith(draft: TripDraft, generate: GenerateItinerary): Promise<ScheduleResult> {
   // 호출 시점의 장소 목록·핀 상태를 고정한다. 계산 쪽이 입력을 바꿔도 S4의 편집 입력은 영향받지 않는다.
   const input = structuredClone(draft);
 
   let result: ScheduleResult;
   try {
-    result = await generateItinerary(structuredClone(input));
+    result = await generate(structuredClone(input));
   } catch {
     return { ok: false, code: "ROUTING_UNAVAILABLE", message: `이동 정보를 불러오지 못했어요. ${RETRY_HINT}` };
   }

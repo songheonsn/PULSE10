@@ -2,16 +2,17 @@
  * [임시] F-05 generateItinerary 대역 — 부산 샘플 개발용.
  *
  * F-01~F-06의 실제 generateItinerary가 머지되기 전까지 F-14 흐름(S4 → S6)을 확인하기 위한 계산이다.
- * 실제 이동시간·운영시간·AI 장소 수 판단은 하지 않는다. 반환 형태만 연동 규격(ScheduleResult)을 따른다.
+ * 실제 이동시간 조회·AI 장소 수 판단은 하지 않는다. 반환 형태는 연동 규격(ScheduleResult)을 따른다.
  *
  * - 담은 장소만 사용한다. 핀 장소를 먼저, 그다음 list_no 순으로 날짜에 고르게 배치한다.
- * - 하루 범위(day_start_time~day_end_time) 안에서 이동과 체류가 끝나야 한다.
+ * - 하루 범위(day_start_time~day_end_time)와 알려진 운영시간 안에서 이동과 체류가 끝나야 한다.
  * - 핀 장소를 하나라도 넣을 수 없으면 NO_FEASIBLE_ROUTE. 핀이 아닌 장소는 빠질 수 있다.
  * - 체류 분은 부산 샘플의 값을 쓰고, 없으면 90분. 구간은 고정값 버스 30분.
  */
 import { busanSample } from "@/lib/sample";
 import { addMinutes, getDayCount } from "@/lib/trip";
-import type { ItineraryItem, LocalTime, ScheduleResult, TravelLeg, TripDraft, TripPlace } from "@/types";
+import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, TripPlace } from "@/types";
+import { fitsVisitWindow, toMinutes } from "./schedule-rules";
 
 const DEFAULT_STAY_MINUTES = 90;
 const FIXED_LEG: TravelLeg = { travel_mode: "bus", travel_minutes: 30 };
@@ -21,11 +22,6 @@ const sampleStayByTripPlaceId = new Map(
   busanSample.generatedDraft.itinerary_items.map((item) => [item.trip_place_id, item.stay_minutes]),
 );
 
-function toMinutes(time: LocalTime): number {
-  const [h, m] = time.split(":").map(Number);
-  return h * 60 + m;
-}
-
 interface DayPlan {
   day_no: number;
   /** 그날 마지막 체류가 끝나는 시각(분). 비어 있으면 null */
@@ -34,17 +30,17 @@ interface DayPlan {
 }
 
 /** 이 날 끝에 장소를 붙일 수 있으면 도착 시각(분)을 돌려준다. */
-function fitAtEnd(day: DayPlan, stay: number, dayStart: number, dayEnd: number): number | null {
-  const arrive = day.endMinutes === null ? dayStart : day.endMinutes + FIXED_LEG.travel_minutes;
-  return arrive + stay <= dayEnd ? arrive : null;
+function fitAtEnd(trip: Trip, day: DayPlan, place: Place, stay: number): number | null {
+  const arrive =
+    day.endMinutes === null ? toMinutes(trip.day_start_time) : day.endMinutes + FIXED_LEG.travel_minutes;
+  return fitsVisitWindow(trip, place, day.day_no, arrive, stay) ? arrive : null;
 }
 
 export async function generateSampleItinerary(draft: TripDraft): Promise<ScheduleResult> {
   await new Promise((resolve) => setTimeout(resolve, SIMULATED_DELAY_MS));
 
   const { trip } = draft;
-  const dayStart = toMinutes(trip.day_start_time);
-  const dayEnd = toMinutes(trip.day_end_time);
+  const placeById = new Map(draft.places.map((p) => [p.id, p]));
   const dayCount = getDayCount(trip.start_date, trip.end_date);
 
   if (draft.trip_places.length === 0) {
@@ -57,11 +53,13 @@ export async function generateSampleItinerary(draft: TripDraft): Promise<Schedul
   const days: DayPlan[] = Array.from({ length: dayCount }, (_, i) => ({ day_no: i + 1, endMinutes: null, stops: [] }));
 
   ordered.forEach((tripPlace, index) => {
+    const place = placeById.get(tripPlace.place_id);
+    if (!place) return;
     const stay = sampleStayByTripPlaceId.get(tripPlace.id) ?? DEFAULT_STAY_MINUTES;
     // 기본은 날짜를 돌아가며 배치하고, 넘치면 남은 날 중 들어가는 날을 찾는다.
     for (let offset = 0; offset < dayCount; offset++) {
       const day = days[(index + offset) % dayCount];
-      const arrive = fitAtEnd(day, stay, dayStart, dayEnd);
+      const arrive = fitAtEnd(trip, day, place, stay);
       if (arrive === null) continue;
       day.stops.push({ tripPlace, arrive, stay, first: day.endMinutes === null });
       day.endMinutes = arrive + stay;
