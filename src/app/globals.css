@@ -507,6 +507,23 @@ section h2 {
   padding: 8px 12px;
 }
 
+/* S1 여행지 결과용 `.search-results button`(폭 100%, 테두리 없음)이 담기 버튼에 적용되면
+   이름 칸이 0폭으로 줄어 글자가 세로로 쌓이므로, 장소 결과의 버튼은 내용 폭으로 되돌린다. */
+.place-results .add-button {
+  width: auto;
+  padding: 8px 14px;
+  text-align: center;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+}
+
+.place-results .add-button:disabled {
+  color: var(--text-muted);
+  background: var(--bg);
+  border-color: var(--border);
+}
+
 .place-info {
   display: grid;
   flex: 1;
