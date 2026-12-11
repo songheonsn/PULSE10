@@ -1,6 +1,7 @@
 /**
  * 날짜 탭 (S3·S5·S6 공통). 표시 규칙은 docs/design.md "날짜 탭"을 따른다.
  * 선택 상태는 부모가 가진다. 같은 selectedDayNo로 타임라인·지도를 함께 바꾼다.
+ * 패널은 선택한 날짜 하나만 그리므로 aria-controls는 선택된 탭에만 붙인다.
  */
 "use client";
 
@@ -63,7 +64,7 @@ export function DayTabs({ days, selectedDayNo, onSelect, idPrefix, label = "날�
             role="tab"
             id={dayTabId(idPrefix, day.day_no)}
             aria-selected={selected}
-            aria-controls={dayPanelId(idPrefix, day.day_no)}
+            aria-controls={selected ? dayPanelId(idPrefix, day.day_no) : undefined}
             tabIndex={selected ? 0 : -1}
             className="day-tab"
             onClick={() => onSelect(day.day_no)}
