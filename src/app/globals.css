@@ -243,3 +243,194 @@ section h2 {
   font-weight: 700;
   color: var(--accent);
 }
+
+/* ---- S1 여행 정보 (F-01) · S2 자리 화면 ---- */
+.step-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.page-title {
+  font-size: 22px;
+}
+
+.setup-form {
+  display: grid;
+  gap: 18px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.field-label {
+  font-weight: 600;
+  padding: 0;
+}
+
+.text-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.text-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.text-input[aria-invalid="true"] {
+  border-color: var(--pin);
+}
+
+.field-error {
+  min-height: 1em;
+  font-size: 13px;
+  color: var(--pin);
+}
+
+.field-error:empty {
+  min-height: 0;
+}
+
+.field-hint,
+.muted {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.field-ok {
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.search-results li + li {
+  border-top: 1px solid var(--border);
+}
+
+.search-results button {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.search-results button:hover,
+.search-results button:focus-visible {
+  background: var(--bg);
+}
+
+.date-range {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 8px;
+}
+
+.date-range label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.date-range > span {
+  padding-bottom: 10px;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepper .text-input {
+  width: 72px;
+  text-align: center;
+}
+
+.stepper button {
+  width: 44px;
+  height: 44px;
+  font-size: 20px;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.stepper button:disabled {
+  color: var(--border);
+  cursor: not-allowed;
+}
+
+.primary-button {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px;
+  font: inherit;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  color: #fff;
+  background: var(--accent);
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.primary-button:disabled {
+  background: var(--border);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.notice {
+  display: grid;
+  gap: 12px;
+}
+
+.summary-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.summary-list dt {
+  color: var(--text-muted);
+}
+
+.summary-list dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
