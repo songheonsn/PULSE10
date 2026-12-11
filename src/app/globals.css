@@ -187,6 +187,63 @@ section h2 {
   color: var(--text-muted);
 }
 
+.page-note {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 16px 16px 0;
+}
+
+/* 날짜 탭 (S3·S5·S6 공통) */
+.day-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin-bottom: 12px;
+  scrollbar-width: none;
+}
+
+.day-tab {
+  flex: none;
+  display: grid;
+  min-width: 88px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.day-tab[aria-selected="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.day-tab-no {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.day-tab-date {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.day-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.recalc-badge {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
 /* ---- S1 여행 정보 (F-01) · S2 자리 화면 ---- */
 .step-label {
   font-size: 12px;
