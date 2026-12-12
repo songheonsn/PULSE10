@@ -4,6 +4,7 @@
  * S4에서 편집한 초안의 장소 목록과 핀 상태를 그대로 F-05 generateItinerary에 넘기고,
  * 결과가 현재 핀 장소를 모두 포함하는지 확인한 뒤 ScheduleResult로 돌려준다.
  */
+import { getDayCount } from "@/lib/trip";
 import type { ScheduleErrorCode, ScheduleResult, TripDraft } from "@/types";
 import { generateItinerary, type GenerateItinerary } from "./generate-itinerary";
 import { fitsVisitWindow, toMinutes } from "./schedule-rules";
@@ -12,13 +13,26 @@ const RETRY_HINT = "다시 시도하거나 장소를 편집해 주세요.";
 
 /**
  * 성공 결과가 재구성 조건을 지키는지 확인한다. 문제가 없으면 null.
- * - 같은 여행이고, 담은 목록·핀 상태가 호출 시점과 같다.
+ * 실제 F-05 결과에 대한 마지막 방어선이므로, 기준값(여행 기간·하루 범위·운영시간)은
+ * 계산 쪽이 돌려준 값이 아니라 호출 시점의 입력 초안에서 읽는다.
+ *
+ * - 같은 여행이고, 여행 기간·하루 범위·담은 목록·핀 상태가 호출 시점과 같다.
+ * - 일정 항목은 같은 여행의 담은 장소만 가리키고, 한 장소는 한 번만 배치된다.
+ * - day_no는 1~여행 일수, 그날 seq는 1부터 겹치지 않게 이어진다. 체류 분은 양의 정수다.
+ * - 그날 첫 항목은 구간이 없고(전날 구간이 이어지지 않음), 이후 항목은 구간이 있다.
+ * - 다음 도착은 앞 방문 종료 + 이동 분 이후다.
  * - 현재 핀 장소가 모두 일정에 있다. (날짜·순서·시각은 재배치될 수 있다.)
- * - 일정 항목은 담은 장소만 가리킨다.
  * - 각 방문·체류가 하루 범위(11:00~17:00)와 알려진 운영시간 안에 있다.
  */
 export function findRebuildProblem(input: TripDraft, output: TripDraft): string | null {
-  if (output.trip.id !== input.trip.id) return "다른 여행의 결과가 돌아왔어요.";
+  const { trip } = input;
+  if (output.trip.id !== trip.id) return "다른 여행의 결과가 돌아왔어요.";
+  const sameTripFrame =
+    output.trip.start_date === trip.start_date &&
+    output.trip.end_date === trip.end_date &&
+    output.trip.day_start_time === trip.day_start_time &&
+    output.trip.day_end_time === trip.day_end_time;
+  if (!sameTripFrame) return "여행 기간이나 하루 시간이 바뀐 결과가 돌아왔어요.";
 
   const pinnedById = new Map(input.trip_places.map((tp) => [tp.id, tp.is_pinned]));
   const sameList =
@@ -26,19 +40,52 @@ export function findRebuildProblem(input: TripDraft, output: TripDraft): string 
     output.trip_places.every((tp) => pinnedById.get(tp.id) === tp.is_pinned);
   if (!sameList) return "담은 장소나 핀 상태가 바뀐 결과가 돌아왔어요.";
 
-  if (output.itinerary_items.some((item) => !pinnedById.has(item.trip_place_id))) {
+  const items = output.itinerary_items;
+  if (items.some((item) => item.trip_id !== trip.id || !pinnedById.has(item.trip_place_id))) {
     return "담지 않은 장소가 일정에 들어 있어요.";
   }
+  if (new Set(items.map((item) => item.trip_place_id)).size !== items.length) {
+    return "같은 장소가 일정에 두 번 들어 있어요.";
+  }
 
-  const scheduled = new Set(output.itinerary_items.map((item) => item.trip_place_id));
-  const missingPins = input.trip_places.filter((tp) => tp.is_pinned && !scheduled.has(tp.id));
+  const dayCount = getDayCount(trip.start_date, trip.end_date);
+  if (items.some((item) => !Number.isInteger(item.day_no) || item.day_no < 1 || item.day_no > dayCount)) {
+    return "여행 기간 밖의 날짜에 배치된 방문이 있어요.";
+  }
+  if (items.some((item) => !Number.isInteger(item.stay_minutes) || item.stay_minutes <= 0)) {
+    return "체류 시간이 올바르지 않은 방문이 있어요.";
+  }
+
+  const missingPins = input.trip_places.filter((tp) => tp.is_pinned && !items.some((i) => i.trip_place_id === tp.id));
   if (missingPins.length > 0) return `핀 장소 ${missingPins.length}곳을 일정에 넣지 못했어요.`;
 
+  for (let dayNo = 1; dayNo <= dayCount; dayNo++) {
+    const dayItems = items.filter((item) => item.day_no === dayNo).sort((a, b) => a.seq - b.seq);
+    if (dayItems.some((item, i) => item.seq !== i + 1)) return `${dayNo}일차 방문 순서가 겹치거나 비어 있어요.`;
+
+    for (const [i, item] of dayItems.entries()) {
+      if (i === 0) {
+        if (item.travel_mode !== null || item.travel_minutes !== null) {
+          return `${dayNo}일차 첫 방문에 이전 구간이 이어져 있어요.`;
+        }
+        continue;
+      }
+      if (item.travel_mode === null || item.travel_minutes === null || item.travel_minutes < 0) {
+        return `${dayNo}일차 ${item.seq}번째 방문의 이동 구간이 비어 있어요.`;
+      }
+      const prev = dayItems[i - 1];
+      const earliest = toMinutes(prev.arrive_time) + prev.stay_minutes + item.travel_minutes;
+      if (toMinutes(item.arrive_time) < earliest) {
+        return `${dayNo}일차 ${item.seq}번째 방문이 앞 방문 종료와 이동 시간보다 일찍 시작해요.`;
+      }
+    }
+  }
+
   const placeIdByTripPlaceId = new Map(input.trip_places.map((tp) => [tp.id, tp.place_id]));
-  const placeById = new Map(output.places.map((p) => [p.id, p]));
-  const outOfWindow = output.itinerary_items.filter((item) => {
+  const placeById = new Map(input.places.map((p) => [p.id, p]));
+  const outOfWindow = items.filter((item) => {
     const place = placeById.get(placeIdByTripPlaceId.get(item.trip_place_id) ?? "");
-    return !place || !fitsVisitWindow(output.trip, place, item.day_no, toMinutes(item.arrive_time), item.stay_minutes);
+    return !place || !fitsVisitWindow(trip, place, item.day_no, toMinutes(item.arrive_time), item.stay_minutes);
   });
   if (outOfWindow.length > 0) return `하루 시간이나 운영시간을 벗어난 방문이 ${outOfWindow.length}곳 있어요.`;
 

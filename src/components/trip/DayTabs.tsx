@@ -6,7 +6,7 @@
 "use client";
 
 import { useRef } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, Ref } from "react";
 import type { LocalDate } from "@/types";
 import { formatDateShort } from "@/lib/trip";
 
@@ -22,6 +22,10 @@ interface DayTabsProps {
   /** 탭 패널 id 접두사. 패널 id는 `${idPrefix}-panel-${day_no}` */
   idPrefix: string;
   label?: string;
+  /** S5에서 항목을 끌어 이 날짜 탭 위에 있을 때 강조한다. 없으면 표시하지 않는다. */
+  dropTargetDayNo?: number | null;
+  /** 탭 줄(tablist) 요소. S5가 끄는 중 탭 줄 가로 자동 스크롤에 쓴다. */
+  tabListRef?: Ref<HTMLDivElement>;
 }
 
 export function dayTabId(idPrefix: string, dayNo: number) {
@@ -32,7 +36,15 @@ export function dayPanelId(idPrefix: string, dayNo: number) {
   return `${idPrefix}-panel-${dayNo}`;
 }
 
-export function DayTabs({ days, selectedDayNo, onSelect, idPrefix, label = "날짜 선택" }: DayTabsProps) {
+export function DayTabs({
+  days,
+  selectedDayNo,
+  onSelect,
+  idPrefix,
+  label = "날짜 선택",
+  dropTargetDayNo = null,
+  tabListRef,
+}: DayTabsProps) {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   // 좌우 화살표·Home·End로 탭 이동 (WAI-ARIA tabs 패턴)
@@ -51,7 +63,7 @@ export function DayTabs({ days, selectedDayNo, onSelect, idPrefix, label = "날�
   }
 
   return (
-    <div className="day-tabs" role="tablist" aria-label={label}>
+    <div ref={tabListRef} className="day-tabs" role="tablist" aria-label={label}>
       {days.map((day, index) => {
         const selected = day.day_no === selectedDayNo;
         return (
@@ -67,6 +79,7 @@ export function DayTabs({ days, selectedDayNo, onSelect, idPrefix, label = "날�
             aria-controls={selected ? dayPanelId(idPrefix, day.day_no) : undefined}
             tabIndex={selected ? 0 : -1}
             className="day-tab"
+            data-drop-target={day.day_no === dropTargetDayNo || undefined}
             onClick={() => onSelect(day.day_no)}
             onKeyDown={(event) => handleKeyDown(event, index)}
           >
