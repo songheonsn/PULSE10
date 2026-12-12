@@ -5,13 +5,15 @@
  * 날짜 탭·타임라인은 S3(F-07)의 DayTabs·DayTimeline을 그대로 쓰고, 수동 수정 항목에는 '다시 계산됨'을 켠다.
  * 자동 재구성 결과면 핀 유지 안내를 보여준다. '다시 수정'은 들어온 편집 화면으로 돌아간다.
  *
- * 선택한 날짜의 지도(F-15)와 저장(F-16)은 다음 단계에서 붙인다.
+ * '저장'은 S3과 같은 저장 동작(useSaveTrip → saveTrip, F-16)을 쓰고 성공하면 S7로 간다.
+ * 선택한 날짜의 지도(F-15)는 다음 단계에서 붙인다.
  */
 "use client";
 
 import Link from "next/link";
 import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
+import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
 import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
@@ -63,6 +65,7 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
   const idPrefix = useId();
   const [selectedDayNo, setSelectedDayNo] = useState(1);
   const selectedDay = days.find((day) => day.day_no === selectedDayNo) ?? days[0];
+  const { save, pending, error } = useSaveTrip(draft);
 
   return (
     <main className="page">
@@ -111,14 +114,25 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
         </section>
       )}
 
+      {error && (
+        <p className={styles.error} role="alert">
+          {error}
+        </p>
+      )}
+
       <div className={styles.actions}>
         {source && (
-          <Link href={EDIT_RETURN_PATH[source]} className={styles.secondary}>
+          <Link
+            href={EDIT_RETURN_PATH[source]}
+            className={styles.secondary}
+            aria-disabled={pending || undefined}
+            onClick={(event) => pending && event.preventDefault()}
+          >
             다시 수정
           </Link>
         )}
-        <button type="button" className={styles.primary} disabled title="저장(F-16)은 다음 단계에서 연결합니다">
-          저장
+        <button type="button" className={styles.primary} disabled={pending} onClick={save}>
+          {pending ? "저장하는 중…" : "저장"}
         </button>
       </div>
     </main>
