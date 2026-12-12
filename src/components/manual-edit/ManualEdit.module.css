@@ -13,8 +13,6 @@
 .item {
   position: relative;
   border-radius: 10px;
-  /* 강조한 항목을 보이게 스크롤할 때 고정된 날짜 탭 줄에 가리지 않게 한다. */
-  scroll-margin-top: 96px;
 }
 
 .hintHandle {
@@ -22,20 +20,15 @@
   font-weight: 700;
 }
 
-/*
- * 드래그 손잡이: 여기를 길게 눌러 끈다. 손잡이 위에서는 스크롤·글자 선택·모바일 메뉴가 끼어들지 않게 한다.
- * 누르는 영역은 44×44px이고, 음수 여백으로 줄 배치는 예전(보이는 폭 약 16px)과 같게 둔다.
- */
+/* 드래그 손잡이: 여기를 길게 눌러 끈다. 손잡이 위에서는 스크롤·글자 선택·모바일 메뉴가 끼어들지 않게 한다. */
 .handle {
-  position: relative;
-  z-index: 1;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  margin: -8px -12px -4px -14px;
+  width: 28px;
+  height: 36px;
+  margin: -4px -6px 0 -6px;
   font-size: 18px;
   line-height: 1;
   color: var(--text-muted);
@@ -125,167 +118,37 @@
   color: var(--accent);
 }
 
-/* 다른 날로 옮긴 직후 잠시 강조 (시각 효과만, 안내 문구 없음) */
-.highlight {
-  animation: moved-highlight 1200ms ease-out;
-}
-
-@keyframes moved-highlight {
-  0%,
-  40% {
-    background: #dbe7ff;
-    box-shadow: 0 0 0 2px var(--accent);
-  }
-  100% {
-    background: transparent;
-    box-shadow: 0 0 0 2px transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .highlight {
-    animation: none;
-    background: #dbe7ff;
-    box-shadow: 0 0 0 2px var(--accent);
-  }
-}
-
-/* 장소 카드의 '옮기기' 버튼 */
-.moveButton {
-  flex: none;
-  align-self: center;
-  margin-left: auto;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 10px;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--accent);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.moveButton:disabled {
-  color: var(--text-muted);
-  cursor: default;
-}
-
-/* '옮기기' 선택 창: 아래에서 올라오는 모달 */
-.sheet {
-  inset: auto 0 0;
-  width: 100%;
-  max-width: 480px;
-  max-height: 80vh;
-  margin: 0 auto;
-  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
-  border: 0;
-  border-radius: 16px 16px 0 0;
-  background: var(--surface);
-  color: var(--text);
-  overflow-y: auto;
-  box-shadow: 0 -8px 24px rgb(0 0 0 / 0.18);
-}
-
-.sheet[open] {
-  animation: sheet-up 180ms ease-out;
-}
-
-@keyframes sheet-up {
-  from {
-    transform: translateY(24px);
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sheet[open] {
-    animation: none;
-  }
-}
-
-.sheet::backdrop {
-  background: rgb(0 0 0 / 0.35);
-}
-
-.sheetHeader {
+/* 끄는 중 일정 패널 바깥 좌우로 옮겼을 때만 그쪽에 보이는 앞·뒤 날 안내. 위치·폭은 패널 경계로 정한다. */
+.edge {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 9;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  /* 띠가 글자보다 좁으면(좁은 화면) 화면 밖이 아니라 패널 쪽으로 넘치게 화면 끝에 붙인다. */
+  justify-content: safe center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--accent);
+  pointer-events: none;
 }
 
-.sheetTitle {
-  flex: 1;
-  font-size: 16px;
+/* 오른쪽 띠는 넘칠 때 붙는 시작점을 화면 오른쪽 끝으로 둔다. (safe는 쓰기 방향의 시작으로 물러난다) */
+.edgeNext {
+  direction: rtl;
 }
 
-.sheetBack,
-.sheetClose {
+.edgeNext .edgeTag {
+  direction: ltr;
+}
+
+.edgeTag {
   flex: none;
-  min-height: 44px;
-  padding: 0 8px;
-  font: inherit;
-  font-size: 14px;
-  color: var(--accent);
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-
-.sheetOptions {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.sheetOption {
-  display: flex;
-  width: 100%;
-  min-height: 48px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  font: inherit;
-  text-align: left;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  cursor: pointer;
-}
-
-.sheetOption:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.sheetOption:disabled {
-  color: var(--text-muted);
-  background: var(--bg);
-  cursor: default;
-}
-
-.sheetOptionMain {
-  font-weight: 600;
-}
-
-.sheetOptionSub {
-  flex: none;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.moveButton:focus-visible,
-.sheetOption:focus-visible,
-.sheetBack:focus-visible,
-.sheetClose:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  white-space: nowrap;
+  padding: 4px 8px;
+  background: var(--accent);
 }
 
 /* 빈 날에 놓을 때 */

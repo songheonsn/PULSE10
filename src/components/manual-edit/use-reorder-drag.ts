@@ -5,15 +5,13 @@
  *   그 전에 MOVE_TOLERANCE_PX 넘게 움직이면 끌기를 시작하지 않는다.
  * - 끄는 동안 원래 항목은 제자리에 남아 '원래 자리'를 표시하고, 떠 있는 사본이 손가락을 따라온다.
  *   놓을 틈(gap)은 지금 보이는 목록의 항목 중앙선과 포인터 위치로 정한다.
- * - 다른 날로 옮기기 (날짜 탭 기준)
- *   - 날짜 탭 위에서 바로 놓으면 그날 끝으로 옮긴다(findDayTarget이 탭을 찾는다).
- *   - 지금 보이지 않는 날의 탭 위에 TAB_DWELL_MS 머물면 onOpenDay로 그 날을 연다. 끌기는 이어지고,
- *     새로 보이는 날의 목록을 다시 재서 원하는 자리에 놓을 수 있다. 한 번 열면 그 탭에서는 다시 넘기지 않는다.
- * - 끄는 동안 화면이 스크롤되도록, 포인터가 화면 위(날짜 탭 줄 바로 아래)·아래 끝 근처면 화면을,
- *   날짜 탭 줄의 좌우 끝 근처면 탭 줄을 자동으로 스크롤한다. 스크롤되면 놓을 위치를 다시 잰다.
+ * - 다른 날로 옮기기
+ *   - 날짜 탭 위에 놓으면 그날 끝으로 옮긴다(findDayTarget이 탭을 찾는다).
+ *   - 일정 패널 바깥 왼쪽·오른쪽(findEdge가 판정)에 EDGE_DWELL_MS 머물면 onEdge로 앞·뒤 날짜를 연다. 끌기는 이어지고,
+ *     새로 보이는 날의 목록을 다시 재서 그 안에 놓을 수 있다.
  * - 날짜 탭과 일정 목록(isInsideList) 밖에서 놓으면 취소한다(target.kind "none").
  * - 놓으면 onDrop(source, target)을 부른다. 제자리·취소 여부는 부르는 쪽이 판단한다.
- *   Esc·pointercancel로 취소하면 onCancel(source)을 부른다.
+ *   Esc·pointercancel도 끌기를 취소한다.
  */
 "use client";
 
@@ -22,22 +20,13 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 
 const LONG_PRESS_MS = 250;
 const MOVE_TOLERANCE_PX = 8;
-const TAB_DWELL_MS = 500;
-/** 이 거리 안으로 화면 위·아래 끝에 다가가면 화면을 스크롤한다. */
-const SCROLL_ZONE_PX = 56;
-/** 이 거리 안으로 탭 줄 좌우 끝에 다가가면 탭 줄을 가로로 스크롤한다. */
-const TAB_SCROLL_ZONE_PX = 40;
-/** 한 프레임에 스크롤하는 최대 거리 */
-const MAX_SCROLL_STEP_PX = 14;
+const EDGE_DWELL_MS = 600;
 
 function preventTouchScroll(event: TouchEvent) {
   event.preventDefault();
 }
 
-/** zone 안으로 깊이 들어갈수록 빠르게 (1 ~ MAX_SCROLL_STEP_PX) */
-function scrollStep(depth: number, zone: number) {
-  return Math.ceil(MAX_SCROLL_STEP_PX * Math.min(Math.max(depth / zone, 0), 1));
-}
+export type EdgeDirection = "prev" | "next";
 
 export interface DragSource<T> {
   dayNo: number;
@@ -55,9 +44,9 @@ export type DropTarget =
 
 export interface DragState<T> {
   source: DragSource<T>;
+  /** 날짜 탭 위면 kind "day" */
   target: DropTarget;
-  /** 머물러 여는 중인 날짜 탭의 day_no. 없으면 null */
-  openingDayNo: number | null;
+  edge: EdgeDirection | null;
   /** 떠 있는 사본 위치 (viewport 기준) */
   ghost: { left: number; top: number; width: number };
 }
@@ -69,14 +58,11 @@ interface Press<T> {
   startY: number;
   timer: ReturnType<typeof setTimeout>;
   element: HTMLElement;
-  /** 날짜 탭 위에 머문 시간 재기 */
-  dwellTimer: ReturnType<typeof setTimeout> | null;
-  dwellDayNo: number | null;
-  /** 자동 스크롤 */
-  frame: number | null;
+  edgeTimer: ReturnType<typeof setTimeout> | null;
+  edge: EdgeDirection | null;
   lastX: number;
   lastY: number;
-  /** 끌기 시작 후 값. mids는 보이는 날이 바뀌거나 화면이 스크롤되면 다시 잰다. */
+  /** 끌기 시작 후 값. mids는 보이는 날이 바뀌면 다시 잰다. */
   active: null | { mids: number[]; offsetY: number; left: number; width: number };
 }
 
@@ -87,16 +73,13 @@ interface Options<T> {
   count: number;
   disabled: boolean;
   onDrop: (source: DragSource<T>, target: DropTarget) => void;
-  /** Esc·pointercancel로 끌기를 취소했을 때 */
-  onCancel: (source: DragSource<T>) => void;
   /** 포인터 아래 날짜 탭의 day_no. 없으면 null */
   findDayTarget: (x: number, y: number) => number | null;
   /** 포인터가 일정 목록 영역 안인지. 밖에서 놓으면 취소한다. */
   isInsideList: (x: number, y: number) => boolean;
-  /** 끄는 중 날짜 탭 위에 머물렀을 때 그 날 열기 */
-  onOpenDay: (dayNo: number) => void;
-  /** 날짜 탭 줄 요소. 자동 스크롤 기준(화면 위쪽 경계, 탭 줄 가로 스크롤)에 쓴다. */
-  getTabList: () => HTMLElement | null;
+  /** 포인터가 앞·뒤 날로 넘기는 영역에 있으면 그 방향 */
+  findEdge: (x: number) => EdgeDirection | null;
+  onEdge: (direction: EdgeDirection) => void;
 }
 
 /** 포인터 위치의 놓을 곳: 날짜 탭 → 목록 안의 틈 → 그 밖은 취소 */
@@ -121,8 +104,7 @@ export function useReorderDrag<T>(options: Options<T>) {
     const press = pressRef.current;
     if (press) {
       clearTimeout(press.timer);
-      if (press.dwellTimer) clearTimeout(press.dwellTimer);
-      if (press.frame !== null) cancelAnimationFrame(press.frame);
+      if (press.edgeTimer) clearTimeout(press.edgeTimer);
       press.element.removeEventListener("touchmove", preventTouchScroll);
     }
     pressRef.current = null;
@@ -139,76 +121,34 @@ export function useReorderDrag<T>(options: Options<T>) {
     [],
   );
 
-  /** 날짜 탭 위에 머무는지 본다. 지금 보이지 않는 날의 탭이면 TAB_DWELL_MS 뒤 그 날을 연다. */
-  const trackDwell = useCallback((target: DropTarget) => {
-    const press = pressRef.current;
-    if (!press) return;
-    const dwellDayNo = target.kind === "day" && target.dayNo !== latest.current.dayNo ? target.dayNo : null;
-    if (press.dwellDayNo === dwellDayNo) return;
-    if (press.dwellTimer) clearTimeout(press.dwellTimer);
-    press.dwellTimer = null;
-    press.dwellDayNo = dwellDayNo;
-    if (dwellDayNo === null) return;
-    press.dwellTimer = setTimeout(() => {
-      if (pressRef.current !== press || press.dwellDayNo !== dwellDayNo) return;
-      press.dwellTimer = null;
-      press.dwellDayNo = null;
-      latest.current.onOpenDay(dwellDayNo);
-    }, TAB_DWELL_MS);
-  }, []);
-
   /** 마지막 포인터 위치로 놓을 곳·사본 위치를 다시 정한다. */
   const update = useCallback(() => {
     const press = pressRef.current;
     if (!press?.active) return;
     const { mids, offsetY, left, width } = press.active;
     const target = targetAt(latest.current, press.lastX, press.lastY, mids);
-    trackDwell(target);
-    setDrag({
-      source: press.source,
-      target,
-      openingDayNo: press.dwellDayNo,
-      ghost: { left, top: press.lastY - offsetY, width },
-    });
-  }, [trackDwell]);
+    setDrag({ source: press.source, target, edge: press.edge, ghost: { left, top: press.lastY - offsetY, width } });
+  }, []);
 
-  /** 끄는 동안 매 프레임: 포인터가 끝 근처면 화면·탭 줄을 스크롤하고 놓을 위치를 다시 잰다. */
-  const autoScroll = useCallback(() => {
-    const press = pressRef.current;
-    if (!press?.active) return;
-    const x = press.lastX;
-    const y = press.lastY;
-    const tabList = latest.current.getTabList();
-    const bar = tabList?.getBoundingClientRect();
-    // 위쪽 경계: 고정된 날짜 탭 줄의 아래. 탭 줄 위에서는 탭에 놓을 수 있어야 하므로 스크롤하지 않는다.
-    const topLine = bar && bar.bottom > 0 && bar.bottom < window.innerHeight / 2 ? bar.bottom : 0;
-    const bottomLine = window.innerHeight;
-    let dy = 0;
-    if (y > topLine && y < topLine + SCROLL_ZONE_PX) dy = -scrollStep(topLine + SCROLL_ZONE_PX - y, SCROLL_ZONE_PX);
-    else if (y > bottomLine - SCROLL_ZONE_PX) dy = scrollStep(y - (bottomLine - SCROLL_ZONE_PX), SCROLL_ZONE_PX);
-
-    let scrolled = false;
-    if (dy !== 0) {
-      const before = window.scrollY;
-      window.scrollBy(0, dy);
-      scrolled = window.scrollY !== before;
-    }
-    if (tabList && bar && y >= bar.top && y <= bar.bottom) {
-      let dx = 0;
-      if (x < bar.left + TAB_SCROLL_ZONE_PX) dx = -scrollStep(bar.left + TAB_SCROLL_ZONE_PX - x, TAB_SCROLL_ZONE_PX);
-      else if (x > bar.right - TAB_SCROLL_ZONE_PX) dx = scrollStep(x - (bar.right - TAB_SCROLL_ZONE_PX), TAB_SCROLL_ZONE_PX);
-      if (dx !== 0) {
-        const before = tabList.scrollLeft;
-        tabList.scrollLeft += dx;
-        scrolled ||= tabList.scrollLeft !== before;
-      }
-    }
-    if (scrolled) {
-      press.active.mids = measureMids();
-      update();
-    }
-    press.frame = requestAnimationFrame(autoScroll);
-  }, [measureMids, update]);
+  const setEdge = useCallback(
+    (edge: EdgeDirection | null) => {
+      const press = pressRef.current;
+      if (!press || press.edge === edge) return;
+      if (press.edgeTimer) clearTimeout(press.edgeTimer);
+      press.edge = edge;
+      press.edgeTimer = null;
+      // 머무는 동안 EDGE_DWELL_MS마다 한 날씩 넘긴다.
+      const arm = () => {
+        press.edgeTimer = setTimeout(() => {
+          if (pressRef.current !== press || press.edge !== edge || !edge) return;
+          latest.current.onEdge(edge);
+          arm();
+        }, EDGE_DWELL_MS);
+      };
+      if (edge) arm();
+    },
+    [],
+  );
 
   const activate = useCallback(() => {
     const press = pressRef.current;
@@ -225,8 +165,7 @@ export function useReorderDrag<T>(options: Options<T>) {
     }
     navigator.vibrate?.(20);
     update();
-    press.frame = requestAnimationFrame(autoScroll);
-  }, [autoScroll, end, measureMids, update]);
+  }, [end, measureMids, update]);
 
   // 끄는 중 보이는 날이 바뀌면 새 목록을 다시 잰다.
   useLayoutEffect(() => {
@@ -237,13 +176,6 @@ export function useReorderDrag<T>(options: Options<T>) {
   }, [dayNo, count, measureMids, update]);
 
   useEffect(() => {
-    /** 진행 중인 끌기를 취소하고 부르는 쪽에 알린다. */
-    function cancel() {
-      const press = pressRef.current;
-      const source = press?.active ? press.source : null;
-      end();
-      if (source) latest.current.onCancel(source);
-    }
     function onMove(event: PointerEvent) {
       const press = pressRef.current;
       if (!press || event.pointerId !== press.pointerId) return;
@@ -253,6 +185,7 @@ export function useReorderDrag<T>(options: Options<T>) {
         if (Math.hypot(event.clientX - press.startX, event.clientY - press.startY) > MOVE_TOLERANCE_PX) end();
         return;
       }
+      setEdge(latest.current.findEdge(event.clientX));
       update();
     }
     function onUp(event: PointerEvent) {
@@ -269,13 +202,13 @@ export function useReorderDrag<T>(options: Options<T>) {
       }
       end();
     }
-    function onPointerCancel(event: PointerEvent) {
-      if (pressRef.current && event.pointerId === pressRef.current.pointerId) cancel();
+    function onCancel(event: PointerEvent) {
+      if (pressRef.current && event.pointerId === pressRef.current.pointerId) end();
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && pressRef.current) cancel();
+      if (event.key === "Escape" && pressRef.current) end();
     }
-    // 끄는 중에는 터치 스크롤을 막는다 (passive: false여야 preventDefault가 듣는다). 스크롤은 autoScroll이 맡는다.
+    // 끄는 중에는 터치 스크롤을 막는다 (passive: false여야 preventDefault가 듣는다).
     function onTouchMove(event: TouchEvent) {
       if (pressRef.current?.active) event.preventDefault();
     }
@@ -286,19 +219,19 @@ export function useReorderDrag<T>(options: Options<T>) {
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey);
     window.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("contextmenu", onContextMenu);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("contextmenu", onContextMenu);
     };
-  }, [end, update]);
+  }, [end, setEdge, update]);
 
   // 편집이 막히거나 화면을 떠나면 진행 중인 끌기를 정리한다.
   useEffect(() => {
@@ -329,9 +262,8 @@ export function useReorderDrag<T>(options: Options<T>) {
           lastY: event.clientY,
           timer: setTimeout(activate, LONG_PRESS_MS),
           element: event.currentTarget,
-          dwellTimer: null,
-          dwellDayNo: null,
-          frame: null,
+          edgeTimer: null,
+          edge: null,
           active: null,
         };
       },
