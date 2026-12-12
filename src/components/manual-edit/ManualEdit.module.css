@@ -81,7 +81,7 @@
   color: var(--accent);
 }
 
-/* 끄는 동안 다른 날로 넘기는 일정 패널 바깥 좌우 안내. 위치·폭은 패널 경계로 정한다. */
+/* 끄는 중 일정 패널 바깥 좌우로 옮겼을 때만 그쪽에 보이는 앞·뒤 날 안내. 위치·폭은 패널 경계로 정한다. */
 .edge {
   position: fixed;
   top: 0;
@@ -93,8 +93,8 @@
   justify-content: safe center;
   font-size: 12px;
   font-weight: 700;
-  color: var(--accent);
-  background: rgb(37 99 235 / 0.08);
+  color: #fff;
+  background: var(--accent);
   pointer-events: none;
 }
 
@@ -111,19 +111,7 @@
   flex: none;
   white-space: nowrap;
   padding: 4px 8px;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  background: var(--surface);
-}
-
-.edgeActive {
   background: var(--accent);
-}
-
-.edgeActive .edgeTag {
-  color: #fff;
-  background: var(--accent);
-  border-color: #fff;
 }
 
 /* 빈 날에 놓을 때 */

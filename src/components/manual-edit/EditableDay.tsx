@@ -211,24 +211,24 @@ interface DragOverlayProps {
   bounds: EdgeBounds;
 }
 
-/** 떠 있는 사본과, 앞·뒤 날이 있으면 일정 패널 바깥 좌우 안내 */
+/** 떠 있는 사본과, 일정 패널 바깥 좌우로 끌었을 때 그쪽 앞·뒤 날 안내 */
 function DragOverlay({ drag, days, dayNo, bounds }: DragOverlayProps) {
   const { tripPlace, place, item } = drag.source.payload;
   const prev = days.find((d) => d.day_no === dayNo - 1);
   const next = days.find((d) => d.day_no === dayNo + 1);
   return (
     <div aria-hidden="true">
-      {prev && (
+      {prev && drag.edge === "prev" && (
         <div
-          className={`${styles.edge} ${drag.edge === "prev" ? styles.edgeActive : ""}`}
+          className={styles.edge}
           style={{ left: 0, width: bounds.left }}
         >
           <span className={styles.edgeTag}>◀ {prev.day_no}일차</span>
         </div>
       )}
-      {next && (
+      {next && drag.edge === "next" && (
         <div
-          className={`${styles.edge} ${styles.edgeNext} ${drag.edge === "next" ? styles.edgeActive : ""}`}
+          className={`${styles.edge} ${styles.edgeNext}`}
           style={{ left: bounds.right, right: 0 }}
         >
           <span className={styles.edgeTag}>{next.day_no}일차 ▶</span>
