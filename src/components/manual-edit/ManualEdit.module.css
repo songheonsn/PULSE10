@@ -10,9 +10,23 @@
   opacity: 0.6;
 }
 
+/*
+ * 장소 카드: 어디를 길게 눌러도 끌기가 시작된다. 길게 누를 때 글자 선택·모바일 메뉴가 뜨지 않게 한다.
+ * touch-action은 기본값으로 두어 카드 위에서도 목록 스크롤이 된다(끌기가 시작된 뒤에만 스크롤을 막는다).
+ */
 .item {
   position: relative;
   border-radius: 10px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 시각 입력칸 등은 평소처럼 */
+.item input {
+  user-select: auto;
+  -webkit-user-select: auto;
 }
 
 .hintHandle {
@@ -20,7 +34,7 @@
   font-weight: 700;
 }
 
-/* 드래그 손잡이: 여기를 길게 눌러 끈다. 손잡이 위에서는 스크롤·글자 선택·모바일 메뉴가 끼어들지 않게 한다. */
+/* 드래그 손잡이 모양: 끌 수 있다는 표시. 누르는 영역은 카드 전체다. */
 .handle {
   flex: none;
   display: inline-flex;
@@ -33,19 +47,13 @@
   line-height: 1;
   color: var(--text-muted);
   border-radius: 6px;
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
 }
 
-.handle:hover {
+.item:hover .handle {
   color: var(--accent);
-  background: var(--bg);
 }
 
-.origin .handle {
+.origin {
   cursor: grabbing;
 }
 

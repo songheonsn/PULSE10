@@ -22,8 +22,13 @@ import { EditableDay, type EdgeBounds } from "./EditableDay";
 import type { EdgeDirection } from "./use-reorder-drag";
 import styles from "./ManualEdit.module.css";
 
-/** 화면이 좁아 일정 패널 바깥이 거의 없을 때도 앞·뒤 날로 넘길 수 있게 남겨 두는 최소 폭 */
-const MIN_EDGE_PX = 24;
+/**
+ * 앞·뒤 날 넘기기 영역의 최소 폭. 휴대폰에서는 일정 패널이 화면을 거의 다 차지하므로 패널 안쪽까지 넓혀,
+ * 손가락으로 맞추기 쉽고 화면 맨 끝(iOS 뒤로 가기 스와이프 자리)까지 가지 않아도 되게 한다.
+ */
+const MIN_EDGE_PX = 64;
+/** 넓은 화면에서 넘기기 영역이 차지하는 화면 폭 비율의 최소값 */
+const MIN_EDGE_RATIO = 0.16;
 
 function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
   const stored = parseDraft(sessionStorage.getItem(DRAFT_KEY));
@@ -41,6 +46,7 @@ export function ManualEditor() {
   const [selectedDayNo, setSelectedDayNo] = useState(1);
   const [dropDayNo, setDropDayNo] = useState<number | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
 
   // sessionStorage는 브라우저에서만 읽을 수 있어 마운트 뒤에 불러온다.
   useEffect(() => setLoaded(loadEditingDraft()), []);
@@ -68,11 +74,14 @@ export function ManualEditor() {
   const getEdgeBounds = useCallback((): EdgeBounds => {
     const rect = panelRef.current?.getBoundingClientRect();
     const width = window.innerWidth;
+    const zone = Math.max(MIN_EDGE_PX, Math.round(width * MIN_EDGE_RATIO));
     return {
-      left: Math.max(rect?.left ?? 0, MIN_EDGE_PX),
-      right: Math.min(rect?.right ?? width, width - MIN_EDGE_PX),
+      left: Math.max(rect?.left ?? 0, zone),
+      right: Math.min(rect?.right ?? width, width - zone),
     };
   }, []);
+
+  const getTabList = useCallback(() => tabListRef.current, []);
 
   const onEdge = useCallback(
     (direction: EdgeDirection) =>
@@ -169,6 +178,7 @@ export function ManualEditor() {
           onSelect={setSelectedDayNo}
           idPrefix={idPrefix}
           dropTargetDayNo={dropDayNo}
+          tabListRef={tabListRef}
         />
         <div
           ref={panelRef}
@@ -188,6 +198,8 @@ export function ManualEditor() {
             isInsideList={isInsideList}
             getEdgeBounds={getEdgeBounds}
             onEdge={onEdge}
+            onShowDay={setSelectedDayNo}
+            getTabList={getTabList}
             onDropDayChange={setDropDayNo}
           />
         </div>
