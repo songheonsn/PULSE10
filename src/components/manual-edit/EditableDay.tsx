@@ -1,8 +1,9 @@
 /**
  * S5 하루 타임라인 편집 (F-12). 표시는 S3 타임라인(DayTimeline)과 같은 규칙을 따른다.
  *
- * - 길게 눌러 끌어 같은 날 안에서 순서를 바꾼다. 끄는 동안 원래 자리를 표시한다.
+ * - 항목의 드래그 손잡이를 길게 눌러 끌어 같은 날 안에서 순서를 바꾼다. 끄는 동안 원래 자리를 표시한다.
  * - 다른 날로: 끌어서 날짜 탭에 놓으면 그날 끝으로, 일정 패널 바깥 좌우에 머물면 앞·뒤 날이 열려 그 안에 놓는다.
+ * - 날짜 탭과 일정 목록 밖에서 놓으면 취소하고 순서·시각을 그대로 둔다.
  * - 방문 시각 버튼으로 도착 시각을 직접 정한다.
  * 수정은 onMove·onTime으로 부모에 넘기고, 부모가 applyManualEdit 결과로 초안과 보이는 날을 바꾼다.
  * 끄는 중 보이는 날이 바뀌어도 끌기가 이어지도록, 부모는 이 컴포넌트를 날짜마다 새로 만들지 않는다.
@@ -30,6 +31,8 @@ interface EditableDayProps {
   onTime: (tripPlaceId: Uuid, arriveTime: LocalTime) => Promise<boolean>;
   /** 포인터 아래 날짜 탭의 day_no */
   findDayTarget: (x: number, y: number) => number | null;
+  /** 포인터가 일정 목록 영역 안인지 (밖에서 놓으면 취소) */
+  isInsideList: (x: number, y: number) => boolean;
   /** 앞·뒤 날로 넘기는 영역의 경계: 이 left보다 왼쪽, right보다 오른쪽 (viewport 기준) */
   getEdgeBounds: () => EdgeBounds;
   /** 끄는 중 가장자리에 머물렀을 때 앞·뒤 날 열기 */
@@ -44,7 +47,8 @@ export interface EdgeBounds {
 }
 
 export function EditableDay(props: EditableDayProps) {
-  const { trip, day, days, pending, onMove, onTime, findDayTarget, getEdgeBounds, onEdge, onDropDayChange } = props;
+  const { trip, day, days, pending, onMove, onTime, findDayTarget, isInsideList, getEdgeBounds, onEdge, onDropDayChange } =
+    props;
   const [editingTimeId, setEditingTimeId] = useState<Uuid | null>(null);
   const [focusTimeId, setFocusTimeId] = useState<Uuid | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -53,17 +57,19 @@ export function EditableDay(props: EditableDayProps) {
   // 다른 날을 열면 열려 있던 시각 입력을 닫는다.
   useEffect(() => setEditingTimeId(null), [day.day_no]);
 
-  const { drag, itemProps } = useReorderDrag<TimelineEntry>({
+  const { drag, itemRef, handleProps } = useReorderDrag<TimelineEntry>({
     dayNo: day.day_no,
     count: entries.length,
     disabled: pending || editingTimeId !== null,
     findDayTarget,
+    isInsideList,
     findEdge: (x) => {
       const bounds = getEdgeBounds();
       return x < bounds.left ? "prev" : x > bounds.right ? "next" : null;
     },
     onEdge,
     onDrop: (source, target) => {
+      if (target.kind === "none") return;
       const id = source.payload.tripPlace.id;
       if (target.kind === "day") {
         if (target.dayNo !== source.dayNo) void onMove(id, target.dayNo, null);
@@ -106,7 +112,11 @@ export function EditableDay(props: EditableDayProps) {
   return (
     <>
       <p className={styles.hint}>
-        항목을 길게 눌러 끌면 순서를 바꿀 수 있어요. 날짜 탭이나 일정 바깥 좌우로 끌면 다른 날로 옮겨요.
+        <span className={styles.hintHandle} aria-hidden="true">
+          ⠿
+        </span>{" "}
+        손잡이를 길게 눌러 끌면 순서를 바꿀 수 있어요. 날짜 탭에 놓거나 일정 바깥 좌우로 끌어 잠시 머물면 다른 날로
+        옮겨요. 그 밖에 놓으면 취소돼요.
       </p>
       {entries.length === 0 ? (
         <p className={`empty ${drag && listGap !== null ? styles.emptyDrop : ""}`}>
@@ -123,7 +133,7 @@ export function EditableDay(props: EditableDayProps) {
             return (
               <li
                 key={item.id}
-                {...itemProps(index, entry)}
+                ref={itemRef(index)}
                 data-trip-place-id={tripPlace.id}
                 className={[
                   "timeline-item",
@@ -139,6 +149,15 @@ export function EditableDay(props: EditableDayProps) {
                   </p>
                 )}
                 <div className={`stop ${styles.stop}`}>
+                  <span
+                    {...handleProps(index, entry)}
+                    className={styles.handle}
+                    role="img"
+                    aria-label={`${place.name} 드래그 손잡이: 길게 눌러 끌기`}
+                    title="길게 눌러 끌기"
+                  >
+                    ⠿
+                  </span>
                   <span
                     className={`marker${tripPlace.is_pinned ? " marker-pinned" : ""}`}
                     aria-label={`방문 순서 ${item.seq}${tripPlace.is_pinned ? ", 핀" : ""}`}
@@ -240,6 +259,7 @@ function DragOverlay({ drag, days, dayNo, bounds }: DragOverlayProps) {
         {drag.target.kind === "day" && drag.target.dayNo !== drag.source.dayNo && (
           <span className={styles.ghostHint}>{drag.target.dayNo}일차 끝으로</span>
         )}
+        {drag.target.kind === "none" && <span className={styles.ghostCancel}>놓으면 취소</span>}
       </div>
     </div>
   );

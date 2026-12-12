@@ -3,7 +3,8 @@
  *
  * 편집할 초안은 화면 사이 초안 저장소(sessionStorage)에서 읽고, 일정이 없으면 부산 샘플을 쓴다.
  * 수정할 때마다 applyManualEdit를 부르고, 성공하면 결과 초안으로 바꾼다.
- * 실패하면 이전 초안을 그대로 두고 오류 문구만 보여준다. 계산 중에는 다음 수정을 막는다.
+ * 성공하면 바뀐 순서·시각을 일정에 바로 반영하고 화면에 따로 안내 문구를 띄우지 않는다(화면 낭독기용 안내만 둔다).
+ * 실패하면 이전 초안을 그대로 두고 오류 문구를 보여준다. 계산 중에는 다음 수정을 막는다.
  * 다른 날로 옮기면 도착한 날을 열어 결과를 보여준다(출발한 날도 다시 계산된다).
  *
  * '수정 완료 → S6'은 S6 단계에서 붙인다.
@@ -57,6 +58,12 @@ export function ManualEditor() {
     [days, idPrefix],
   );
 
+  /** 끄는 중 포인터가 일정 목록(날짜별 일정 패널) 안인지. 밖에서 놓으면 취소한다. */
+  const isInsideList = useCallback((x: number, y: number) => {
+    const rect = panelRef.current?.getBoundingClientRect();
+    return !!rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  }, []);
+
   /** 일정 패널 바깥 좌우를 앞·뒤 날로 넘기는 영역으로 쓴다. */
   const getEdgeBounds = useCallback((): EdgeBounds => {
     const rect = panelRef.current?.getBoundingClientRect();
@@ -78,7 +85,7 @@ export function ManualEditor() {
     pendingRef.current = true;
     setPending(true);
     setError(null);
-    setStatus("다시 계산하는 중…");
+    setStatus("");
     try {
       const result = await applyManualEdit(loaded.draft, edit);
       if (!result.ok) {
@@ -151,7 +158,7 @@ export function ManualEditor() {
           {error}
         </p>
       )}
-      <p className={styles.status} role="status">
+      <p className={styles.srOnly} role="status">
         {status}
       </p>
 
@@ -178,6 +185,7 @@ export function ManualEditor() {
             onMove={moveItem}
             onTime={editTime}
             findDayTarget={findDayTarget}
+            isInsideList={isInsideList}
             getEdgeBounds={getEdgeBounds}
             onEdge={onEdge}
             onDropDayChange={setDropDayNo}

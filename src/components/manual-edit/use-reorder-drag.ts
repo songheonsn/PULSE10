@@ -1,17 +1,17 @@
 /**
  * F-12 길게 눌러 끌기 (Pointer Events, 라이브러리 없음).
  *
- * - 항목을 LONG_PRESS_MS 동안 누르면 끌기가 시작된다. 그 전에 MOVE_TOLERANCE_PX 넘게 움직이면
- *   스크롤로 보고 끌기를 시작하지 않는다.
+ * - 항목의 드래그 손잡이(handleProps)를 LONG_PRESS_MS 동안 누르면 끌기가 시작된다.
+ *   그 전에 MOVE_TOLERANCE_PX 넘게 움직이면 끌기를 시작하지 않는다.
  * - 끄는 동안 원래 항목은 제자리에 남아 '원래 자리'를 표시하고, 떠 있는 사본이 손가락을 따라온다.
  *   놓을 틈(gap)은 지금 보이는 목록의 항목 중앙선과 포인터 위치로 정한다.
  * - 다른 날로 옮기기
  *   - 날짜 탭 위에 놓으면 그날 끝으로 옮긴다(findDayTarget이 탭을 찾는다).
  *   - 일정 패널 바깥 왼쪽·오른쪽(findEdge가 판정)에 EDGE_DWELL_MS 머물면 onEdge로 앞·뒤 날짜를 연다. 끌기는 이어지고,
  *     새로 보이는 날의 목록을 다시 재서 그 안에 놓을 수 있다.
- * - 놓으면 onDrop(source, target)을 부른다. 제자리 여부는 부르는 쪽이 판단한다.
- *   Esc·pointercancel은 끌기를 취소한다.
- * - 버튼·입력 위에서 누른 경우는 끌기로 보지 않는다(시각 버튼이 그대로 동작).
+ * - 날짜 탭과 일정 목록(isInsideList) 밖에서 놓으면 취소한다(target.kind "none").
+ * - 놓으면 onDrop(source, target)을 부른다. 제자리·취소 여부는 부르는 쪽이 판단한다.
+ *   Esc·pointercancel도 끌기를 취소한다.
  */
 "use client";
 
@@ -38,7 +38,9 @@ export type DropTarget =
   /** 지금 보이는 날의 목록. gap은 0(첫 항목 앞)~n(마지막 뒤) */
   | { kind: "list"; dayNo: number; gap: number }
   /** 날짜 탭. 그날 끝으로 */
-  | { kind: "day"; dayNo: number };
+  | { kind: "day"; dayNo: number }
+  /** 날짜 탭·일정 목록 밖. 놓으면 취소 */
+  | { kind: "none" };
 
 export interface DragState<T> {
   source: DragSource<T>;
@@ -73,18 +75,29 @@ interface Options<T> {
   onDrop: (source: DragSource<T>, target: DropTarget) => void;
   /** 포인터 아래 날짜 탭의 day_no. 없으면 null */
   findDayTarget: (x: number, y: number) => number | null;
+  /** 포인터가 일정 목록 영역 안인지. 밖에서 놓으면 취소한다. */
+  isInsideList: (x: number, y: number) => boolean;
   /** 포인터가 앞·뒤 날로 넘기는 영역에 있으면 그 방향 */
   findEdge: (x: number) => EdgeDirection | null;
   onEdge: (direction: EdgeDirection) => void;
 }
 
-export function useReorderDrag<T>({ dayNo, count, disabled, onDrop, findDayTarget, findEdge, onEdge }: Options<T>) {
+/** 포인터 위치의 놓을 곳: 날짜 탭 → 목록 안의 틈 → 그 밖은 취소 */
+function targetAt<T>(options: Options<T>, x: number, y: number, mids: number[]): DropTarget {
+  const tabDay = options.findDayTarget(x, y);
+  if (tabDay !== null) return { kind: "day", dayNo: tabDay };
+  if (!options.isInsideList(x, y)) return { kind: "none" };
+  return { kind: "list", dayNo: options.dayNo, gap: mids.filter((mid) => mid < y + window.scrollY).length };
+}
+
+export function useReorderDrag<T>(options: Options<T>) {
+  const { dayNo, count, disabled } = options;
   const [drag, setDrag] = useState<DragState<T> | null>(null);
   const itemsRef = useRef<(HTMLElement | null)[]>([]);
   const pressRef = useRef<Press<T> | null>(null);
-  const latest = useRef({ dayNo, count, onDrop, findDayTarget, findEdge, onEdge });
+  const latest = useRef(options);
   useLayoutEffect(() => {
-    latest.current = { dayNo, count, onDrop, findDayTarget, findEdge, onEdge };
+    latest.current = options;
   });
 
   const end = useCallback(() => {
@@ -113,14 +126,8 @@ export function useReorderDrag<T>({ dayNo, count, disabled, onDrop, findDayTarge
     const press = pressRef.current;
     if (!press?.active) return;
     const { mids, offsetY, left, width } = press.active;
-    const x = press.lastX;
-    const y = press.lastY;
-    const tabDay = latest.current.findDayTarget(x, y);
-    const target: DropTarget =
-      tabDay !== null
-        ? { kind: "day", dayNo: tabDay }
-        : { kind: "list", dayNo: latest.current.dayNo, gap: mids.filter((mid) => mid < y + window.scrollY).length };
-    setDrag({ source: press.source, target, edge: press.edge, ghost: { left, top: y - offsetY, width } });
+    const target = targetAt(latest.current, press.lastX, press.lastY, mids);
+    setDrag({ source: press.source, target, edge: press.edge, ghost: { left, top: press.lastY - offsetY, width } });
   }, []);
 
   const setEdge = useCallback(
@@ -187,15 +194,7 @@ export function useReorderDrag<T>({ dayNo, count, disabled, onDrop, findDayTarge
       if (press.active) {
         press.lastX = event.clientX;
         press.lastY = event.clientY;
-        const tabDay = latest.current.findDayTarget(event.clientX, event.clientY);
-        const target: DropTarget =
-          tabDay !== null
-            ? { kind: "day", dayNo: tabDay }
-            : {
-                kind: "list",
-                dayNo: latest.current.dayNo,
-                gap: press.active.mids.filter((mid) => mid < event.clientY + window.scrollY).length,
-              };
+        const target = targetAt(latest.current, event.clientX, event.clientY, press.active.mids);
         const { source } = press;
         end();
         latest.current.onDrop(source, target);
@@ -240,15 +239,20 @@ export function useReorderDrag<T>({ dayNo, count, disabled, onDrop, findDayTarge
   }, [disabled, end]);
   useEffect(() => end, [end]);
 
-  /** 항목 요소에 붙일 props. payload는 떠 있는 사본 표시와 onDrop에 그대로 돌려준다. */
-  function itemProps(index: number, payload: T) {
+  /** 항목 요소에 붙일 ref. 놓을 틈을 재는 데 쓴다. */
+  function itemRef(index: number) {
+    return (el: HTMLElement | null) => {
+      itemsRef.current[index] = el;
+    };
+  }
+
+  /** 드래그 손잡이에 붙일 props. payload는 떠 있는 사본 표시와 onDrop에 그대로 돌려준다. */
+  function handleProps(index: number, payload: T) {
     return {
-      ref: (el: HTMLElement | null) => {
-        itemsRef.current[index] = el;
-      },
       onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
         if (disabled || pressRef.current || (event.pointerType === "mouse" && event.button !== 0)) return;
-        if ((event.target as HTMLElement).closest("button, input, a, select, textarea")) return;
+        // 마우스로 누를 때 글자 선택이 시작되지 않게 한다.
+        if (event.pointerType === "mouse") event.preventDefault();
         pressRef.current = {
           pointerId: event.pointerId,
           source: { dayNo: latest.current.dayNo, index, payload },
@@ -266,5 +270,5 @@ export function useReorderDrag<T>({ dayNo, count, disabled, onDrop, findDayTarge
     };
   }
 
-  return { drag, itemProps, cancel: end };
+  return { drag, itemRef, handleProps, cancel: end };
 }
