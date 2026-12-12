@@ -249,3 +249,7 @@
   white-space: nowrap;
   border: 0;
 }
+
+.finish {
+  margin-top: 16px;
+}
