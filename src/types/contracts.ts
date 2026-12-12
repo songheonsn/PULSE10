@@ -27,6 +27,24 @@ export interface TripDraft {
   itinerary_items: ItineraryItem[];
 }
 
+/** S1에서 검색으로 고른 여행지. trips.city_name·city_lat·city_lng가 된다. */
+export interface CitySelection {
+  name: string;
+  lat: number;
+  lng: number;
+}
+
+/** S1 입력 (createTripDraft). city가 null이면 여행지를 아직 고르지 않은 상태다. */
+export interface TripInput {
+  city: CitySelection | null;
+  /** 출발일. 현지 날짜, 비어 있으면 "" */
+  start_date: LocalDate;
+  /** 마지막 날. start_date 이상, 비어 있으면 "" */
+  end_date: LocalDate;
+  /** 1 이상의 정수 */
+  party_size: number;
+}
+
 /** 계산·저장 실패 코드 (docs/contracts.md "자동 생성과 수동 편집") */
 export type ScheduleErrorCode =
   | "NO_FEASIBLE_ROUTE"
