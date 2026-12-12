@@ -11,11 +11,12 @@
  */
 import { busanSample } from "@/lib/sample";
 import { addMinutes, getDayCount } from "@/lib/trip";
-import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, TripPlace } from "@/types";
+import { DEV_FIXED_LEG } from "@/lib/manual-edit/get-travel-leg";
+import type { ItineraryItem, Place, ScheduleResult, Trip, TripDraft, TripPlace } from "@/types";
 import { fitsVisitWindow, toMinutes } from "./schedule-rules";
 
 const DEFAULT_STAY_MINUTES = 90;
-const FIXED_LEG: TravelLeg = { travel_mode: "bus", travel_minutes: 30 };
+const FIXED_LEG = DEV_FIXED_LEG;
 const SIMULATED_DELAY_MS = 400;
 
 const sampleStayByTripPlaceId = new Map(
