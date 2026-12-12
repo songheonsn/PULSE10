@@ -1,9 +1,10 @@
 /**
- * 번호 마커 지도 (S3 F-08, S6 F-15, S4 F-11에서 재사용).
+ * 번호 마커 지도 (S3 F-08, S2 F-03, S6 F-15, S4 F-11에서 재사용).
  * 지도 제공자 연동 전에는 위경도를 SVG 좌표로 옮긴 배치도로 그린다.
- * - 마커 번호는 넘겨받은 label을 그대로 쓴다(S3·S6은 seq, S4는 list_no).
+ * - 마커 번호는 넘겨받은 label을 그대로 쓴다(S3·S6은 seq, S2·S4는 list_no).
  * - showRoute면 마커를 넘겨받은 순서대로 선으로 잇는다(S3·S6).
  * - 핀은 --pin 색, '새로 추가'(dashed)는 점선 테두리.
+ * - size="large"는 세로가 긴 배치도로 그린다(S2 F-03 '지도 크게 보기').
  */
 import type { LatLng } from "@/types";
 import { projectToViewport, type MapMarker } from "@/lib/map";
@@ -17,23 +18,36 @@ interface TripMapProps {
   /** 화면 읽기 프로그램용 지도 제목. 예: "1일차 방문 순서 지도" */
   label: string;
   emptyMessage?: string;
+  /** 기본(default)은 목록 위 작은 지도, large는 크게 보기용 세로가 긴 지도 */
+  size?: "default" | "large";
 }
 
-const VIEWPORT = { width: 360, height: 220, paddingX: 64, paddingY: 32 };
+const VIEWPORTS = {
+  default: { width: 360, height: 220, paddingX: 64, paddingY: 32 },
+  large: { width: 360, height: 520, paddingX: 64, paddingY: 40 },
+} as const;
 const MARKER_R = 14;
 
-export function TripMap({ markers, center, showRoute = false, label, emptyMessage = "표시할 장소가 없습니다." }: TripMapProps) {
-  const points = projectToViewport(markers, center, VIEWPORT);
+export function TripMap({
+  markers,
+  center,
+  showRoute = false,
+  label,
+  emptyMessage = "표시할 장소가 없습니다.",
+  size = "default",
+}: TripMapProps) {
+  const viewport = VIEWPORTS[size];
+  const points = projectToViewport(markers, center, viewport);
   const routeText = markers.map((m) => `${m.label} ${m.name}${m.pinned ? "(핀)" : ""}`).join(" → ");
 
   return (
     <figure className="trip-map">
       <svg
-        viewBox={`0 0 ${VIEWPORT.width} ${VIEWPORT.height}`}
+        viewBox={`0 0 ${viewport.width} ${viewport.height}`}
         role="img"
         aria-label={markers.length > 0 ? `${label}: ${routeText}` : `${label}: ${emptyMessage}`}
       >
-        <rect className="trip-map-bg" width={VIEWPORT.width} height={VIEWPORT.height} rx={12} />
+        <rect className="trip-map-bg" width={viewport.width} height={viewport.height} rx={12} />
 
         {showRoute && points.length > 1 && (
           <polyline
@@ -64,7 +78,7 @@ export function TripMap({ markers, center, showRoute = false, label, emptyMessag
         })}
 
         {markers.length === 0 && (
-          <text x={VIEWPORT.width / 2} y={VIEWPORT.height / 2} className="trip-map-empty" textAnchor="middle">
+          <text x={viewport.width / 2} y={viewport.height / 2} className="trip-map-empty" textAnchor="middle">
             {emptyMessage}
           </text>
         )}
