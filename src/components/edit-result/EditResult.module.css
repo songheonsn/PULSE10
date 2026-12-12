@@ -34,3 +34,16 @@
   background: var(--surface);
   border: 1px solid var(--border);
 }
+
+.secondary[aria-disabled] {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.error {
+  margin: 16px 0 0;
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--pin);
+  background: #fff1f2;
+}
