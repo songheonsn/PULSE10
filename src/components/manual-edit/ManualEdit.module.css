@@ -89,8 +89,8 @@
   z-index: 9;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
+  /* 띠가 글자보다 좁으면(좁은 화면) 화면 밖이 아니라 패널 쪽으로 넘치게 화면 끝에 붙인다. */
+  justify-content: safe center;
   font-size: 12px;
   font-weight: 700;
   color: var(--accent);
@@ -98,20 +98,32 @@
   pointer-events: none;
 }
 
-/* 'N일차'를 숫자까지 세우지 않고 위에서 아래로 한 줄로 쓴다. 화살표는 그 옆(가로)에 둔다. */
-.edgeLabel {
-  writing-mode: vertical-rl;
-  text-orientation: upright;
-  letter-spacing: 1px;
+/* 오른쪽 띠는 넘칠 때 붙는 시작점을 화면 오른쪽 끝으로 둔다. (safe는 쓰기 방향의 시작으로 물러난다) */
+.edgeNext {
+  direction: rtl;
 }
 
-.edgeArrow {
-  font-size: 10px;
+.edgeNext .edgeTag {
+  direction: ltr;
+}
+
+.edgeTag {
+  flex: none;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--surface);
 }
 
 .edgeActive {
+  background: var(--accent);
+}
+
+.edgeActive .edgeTag {
   color: #fff;
   background: var(--accent);
+  border-color: #fff;
 }
 
 /* 빈 날에 놓을 때 */
