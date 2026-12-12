@@ -41,20 +41,23 @@ export function PlaceMap({ markers, center }: PlaceMapProps) {
         ref={dialogRef}
         className="map-dialog"
         aria-labelledby="map-dialog-title"
-        // 대화상자 바깥(배경)을 누르면 닫는다.
+        // 대화상자 바깥(배경)을 누르면 닫는다. dialog 자체에는 padding이 없고 내용은 모두
+        // .map-dialog-body 안에 있으므로, target이 dialog인 클릭은 배경(::backdrop) 클릭뿐이다.
         onClick={(e) => {
           if (e.target === e.currentTarget) e.currentTarget.close();
         }}
       >
-        <div className="map-dialog-header">
-          <h2 id="map-dialog-title">
-            {LABEL} <span className="muted">{markers.length}곳</span>
-          </h2>
-          <button type="button" className="text-button" onClick={() => dialogRef.current?.close()}>
-            닫기
-          </button>
+        <div className="map-dialog-body">
+          <div className="map-dialog-header">
+            <h2 id="map-dialog-title">
+              {LABEL} <span className="muted">{markers.length}곳</span>
+            </h2>
+            <button type="button" className="text-button" onClick={() => dialogRef.current?.close()}>
+              닫기
+            </button>
+          </div>
+          <TripMap markers={markers} center={center} label={LABEL} emptyMessage={EMPTY_MESSAGE} size="large" />
         </div>
-        <TripMap markers={markers} center={center} label={LABEL} emptyMessage={EMPTY_MESSAGE} size="large" />
       </dialog>
     </section>
   );
