@@ -5,7 +5,8 @@
  * 수정할 때마다 applyManualEdit를 부르고, 성공하면 결과 초안으로 바꾼다.
  * 성공하면 바뀐 순서·시각을 일정에 바로 반영하고 화면에 따로 안내 문구를 띄우지 않는다(화면 낭독기용 안내만 둔다).
  * 실패하면 이전 초안을 그대로 두고 오류 문구를 보여준다. 계산 중에는 다음 수정을 막는다.
- * 다른 날로 옮기면 도착한 날을 열어 결과를 보여준다(출발한 날도 다시 계산된다).
+ * 다른 날로 옮기면 도착한 날을 열고 옮겨진 장소를 잠시 강조한다(출발한 날도 다시 계산된다). 실패하면 출발한 날로 돌아간다.
+ * 끄는 동안 날짜 탭이 늘 보이도록 이 화면에서만 탭 줄을 화면 위에 고정한다.
  *
  * '수정 완료 → S6'은 S6 단계에서 붙인다.
  */
@@ -18,12 +19,11 @@ import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
 import { busanSample } from "@/lib/sample";
 import { formatDateShort, formatTripLength, groupByDay } from "@/lib/trip";
 import type { LocalTime, ManualEdit, TripDraft, Uuid } from "@/types";
-import { EditableDay, type EdgeBounds } from "./EditableDay";
-import type { EdgeDirection } from "./use-reorder-drag";
+import { EditableDay } from "./EditableDay";
 import styles from "./ManualEdit.module.css";
 
-/** 화면이 좁아 일정 패널 바깥이 거의 없을 때도 앞·뒤 날로 넘길 수 있게 남겨 두는 최소 폭 */
-const MIN_EDGE_PX = 24;
+/** 다른 날로 옮긴 장소를 강조하는 시간 */
+const HIGHLIGHT_MS = 1200;
 
 function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
   const stored = parseDraft(sessionStorage.getItem(DRAFT_KEY));
@@ -39,8 +39,20 @@ export function ManualEditor() {
   const [status, setStatus] = useState("");
   const idPrefix = useId();
   const [selectedDayNo, setSelectedDayNo] = useState(1);
-  const [dropDayNo, setDropDayNo] = useState<number | null>(null);
+  const [dropTab, setDropTab] = useState<{ dropDayNo: number | null; openingDayNo: number | null }>({
+    dropDayNo: null,
+    openingDayNo: null,
+  });
+  const [highlightId, setHighlightId] = useState<Uuid | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
+
+  // 강조는 잠시 뒤 지운다.
+  useEffect(() => {
+    if (!highlightId) return;
+    const timer = setTimeout(() => setHighlightId(null), HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [highlightId]);
 
   // sessionStorage는 브라우저에서만 읽을 수 있어 마운트 뒤에 불러온다.
   useEffect(() => setLoaded(loadEditingDraft()), []);
@@ -58,29 +70,24 @@ export function ManualEditor() {
     [days, idPrefix],
   );
 
-  /** 끄는 중 포인터가 일정 목록(날짜별 일정 패널) 안인지. 밖에서 놓으면 취소한다. */
+  /**
+   * 끄는 중 포인터가 일정 목록(날짜별 일정 패널) 안인지. 밖에서 놓으면 취소한다.
+   * 고정된 탭 줄이 패널 위를 덮고 있을 때 탭 사이 빈칸은 목록이 아니다.
+   */
   const isInsideList = useCallback((x: number, y: number) => {
-    const rect = panelRef.current?.getBoundingClientRect();
-    return !!rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    const inside = (rect: DOMRect | undefined) =>
+      !!rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    return inside(panelRef.current?.getBoundingClientRect()) && !inside(tabListRef.current?.getBoundingClientRect());
   }, []);
 
-  /** 일정 패널 바깥 좌우를 앞·뒤 날로 넘기는 영역으로 쓴다. */
-  const getEdgeBounds = useCallback((): EdgeBounds => {
-    const rect = panelRef.current?.getBoundingClientRect();
-    const width = window.innerWidth;
-    return {
-      left: Math.max(rect?.left ?? 0, MIN_EDGE_PX),
-      right: Math.min(rect?.right ?? width, width - MIN_EDGE_PX),
-    };
-  }, []);
-
-  const onEdge = useCallback(
-    (direction: EdgeDirection) =>
-      setSelectedDayNo((current) => Math.min(Math.max(current + (direction === "prev" ? -1 : 1), 1), days.length)),
-    [days.length],
+  const getTabList = useCallback(() => tabListRef.current, []);
+  const onDropDayChange = useCallback(
+    (dropDayNo: number | null, openingDayNo: number | null) => setDropTab({ dropDayNo, openingDayNo }),
+    [],
   );
 
-  async function runEdit(edit: ManualEdit, done: string, showDayNo?: number): Promise<boolean> {
+  /** 성공하면 showDayNo를 열고 highlight 장소를 잠시 강조한다. */
+  async function runEdit(edit: ManualEdit, done: string, showDayNo?: number, highlight?: Uuid): Promise<boolean> {
     if (!loaded || pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
@@ -95,6 +102,7 @@ export function ManualEditor() {
       }
       setLoaded({ ...loaded, draft: result.draft });
       if (showDayNo !== undefined) setSelectedDayNo(showDayNo);
+      if (highlight) setHighlightId(highlight);
       setStatus(done);
       return true;
     } catch {
@@ -117,12 +125,18 @@ export function ManualEditor() {
     if (toDayNo === item.day_no) {
       return runEdit(edit, `${name}을(를) ${seq}번째로 옮겼어요. 이후 방문 시각과 이동시간을 다시 계산했어요.`);
     }
+    const fromDayNo = item.day_no;
     return runEdit(
       edit,
-      `${name}을(를) ${item.day_no}일차에서 ${toDayNo}일차 ${seq}번째로 옮겼어요. ` +
-        `${item.day_no}일차와 ${toDayNo}일차의 방문 시각과 이동시간을 다시 계산했어요.`,
+      `${name}을(를) ${fromDayNo}일차에서 ${toDayNo}일차 ${seq}번째로 옮겼어요. ` +
+        `${fromDayNo}일차와 ${toDayNo}일차의 방문 시각과 이동시간을 다시 계산했어요.`,
       toDayNo,
-    );
+      tripPlaceId,
+    ).then((ok) => {
+      // 옮기지 못했으면(끌기 중 다른 날을 열었더라도) 출발한 날을 보여준다.
+      if (!ok) setSelectedDayNo(fromDayNo);
+      return ok;
+    });
   }
 
   function editTime(tripPlaceId: Uuid, arriveTime: LocalTime) {
@@ -168,7 +182,10 @@ export function ManualEditor() {
           selectedDayNo={selectedDay.day_no}
           onSelect={setSelectedDayNo}
           idPrefix={idPrefix}
-          dropTargetDayNo={dropDayNo}
+          dropTargetDayNo={dropTab.dropDayNo}
+          openingDayNo={dropTab.openingDayNo}
+          sticky
+          tabListRef={tabListRef}
         />
         <div
           ref={panelRef}
@@ -186,9 +203,10 @@ export function ManualEditor() {
             onTime={editTime}
             findDayTarget={findDayTarget}
             isInsideList={isInsideList}
-            getEdgeBounds={getEdgeBounds}
-            onEdge={onEdge}
-            onDropDayChange={setDropDayNo}
+            getTabList={getTabList}
+            onShowDay={setSelectedDayNo}
+            onDropDayChange={onDropDayChange}
+            highlightId={highlightId}
           />
         </div>
       </section>

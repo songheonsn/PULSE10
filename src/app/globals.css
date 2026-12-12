@@ -238,6 +238,31 @@ section h2 {
   outline-offset: 2px;
 }
 
+/* S5: 끄는 중 탭 위에 머물러 그 날을 여는 중일 때. 채워지는 막대로 남은 시간을 보여준다. */
+.day-tab[data-opening="true"] {
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: 0 4px;
+  animation: day-tab-opening 500ms linear forwards;
+}
+
+@keyframes day-tab-opening {
+  to {
+    background-size: 100% 4px;
+  }
+}
+
+/* S5에서만: 끄는 동안 날짜 탭이 늘 보이도록 화면 위에 고정한다. 아래 일정이 비치지 않게 배경을 깐다. */
+.day-tabs-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 -16px 12px;
+  padding: 8px 16px;
+  background: var(--bg);
+}
+
 .day-tab:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

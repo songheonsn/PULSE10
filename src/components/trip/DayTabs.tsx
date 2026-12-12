@@ -6,7 +6,7 @@
 "use client";
 
 import { useRef } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, Ref } from "react";
 import type { LocalDate } from "@/types";
 import { formatDateShort } from "@/lib/trip";
 
@@ -24,6 +24,12 @@ interface DayTabsProps {
   label?: string;
   /** S5에서 항목을 끌어 이 날짜 탭 위에 있을 때 강조한다. 없으면 표시하지 않는다. */
   dropTargetDayNo?: number | null;
+  /** S5에서 끄는 중 이 날짜 탭 위에 머물러 여는 중일 때 표시한다. */
+  openingDayNo?: number | null;
+  /** S5에서만: 탭 줄을 화면 위에 고정한다(끄는 동안 탭이 늘 보이게). S3·S6는 쓰지 않는다. */
+  sticky?: boolean;
+  /** 탭 줄(tablist) 요소. S5가 끄는 중 자동 스크롤에 쓴다. */
+  tabListRef?: Ref<HTMLDivElement>;
 }
 
 export function dayTabId(idPrefix: string, dayNo: number) {
@@ -41,6 +47,9 @@ export function DayTabs({
   idPrefix,
   label = "날짜 선택",
   dropTargetDayNo = null,
+  openingDayNo = null,
+  sticky = false,
+  tabListRef,
 }: DayTabsProps) {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -60,7 +69,7 @@ export function DayTabs({
   }
 
   return (
-    <div className="day-tabs" role="tablist" aria-label={label}>
+    <div ref={tabListRef} className={sticky ? "day-tabs day-tabs-sticky" : "day-tabs"} role="tablist" aria-label={label}>
       {days.map((day, index) => {
         const selected = day.day_no === selectedDayNo;
         return (
@@ -77,6 +86,7 @@ export function DayTabs({
             tabIndex={selected ? 0 : -1}
             className="day-tab"
             data-drop-target={day.day_no === dropTargetDayNo || undefined}
+            data-opening={day.day_no === openingDayNo || undefined}
             onClick={() => onSelect(day.day_no)}
             onKeyDown={(event) => handleKeyDown(event, index)}
           >
