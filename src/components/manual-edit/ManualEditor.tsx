@@ -17,9 +17,12 @@ import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
 import { busanSample } from "@/lib/sample";
 import { formatDateShort, formatTripLength, groupByDay } from "@/lib/trip";
 import type { LocalTime, ManualEdit, TripDraft, Uuid } from "@/types";
-import { EditableDay } from "./EditableDay";
+import { EditableDay, type EdgeBounds } from "./EditableDay";
 import type { EdgeDirection } from "./use-reorder-drag";
 import styles from "./ManualEdit.module.css";
+
+/** 화면이 좁아 일정 패널 바깥이 거의 없을 때도 앞·뒤 날로 넘길 수 있게 남겨 두는 최소 폭 */
+const MIN_EDGE_PX = 24;
 
 function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
   const stored = parseDraft(sessionStorage.getItem(DRAFT_KEY));
@@ -36,6 +39,7 @@ export function ManualEditor() {
   const idPrefix = useId();
   const [selectedDayNo, setSelectedDayNo] = useState(1);
   const [dropDayNo, setDropDayNo] = useState<number | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   // sessionStorage는 브라우저에서만 읽을 수 있어 마운트 뒤에 불러온다.
   useEffect(() => setLoaded(loadEditingDraft()), []);
@@ -52,6 +56,16 @@ export function ManualEditor() {
     },
     [days, idPrefix],
   );
+
+  /** 일정 패널 바깥 좌우를 앞·뒤 날로 넘기는 영역으로 쓴다. */
+  const getEdgeBounds = useCallback((): EdgeBounds => {
+    const rect = panelRef.current?.getBoundingClientRect();
+    const width = window.innerWidth;
+    return {
+      left: Math.max(rect?.left ?? 0, MIN_EDGE_PX),
+      right: Math.min(rect?.right ?? width, width - MIN_EDGE_PX),
+    };
+  }, []);
 
   const onEdge = useCallback(
     (direction: EdgeDirection) =>
@@ -150,6 +164,7 @@ export function ManualEditor() {
           dropTargetDayNo={dropDayNo}
         />
         <div
+          ref={panelRef}
           role="tabpanel"
           id={dayPanelId(idPrefix, selectedDay.day_no)}
           aria-labelledby={dayTabId(idPrefix, selectedDay.day_no)}
@@ -163,6 +178,7 @@ export function ManualEditor() {
             onMove={moveItem}
             onTime={editTime}
             findDayTarget={findDayTarget}
+            getEdgeBounds={getEdgeBounds}
             onEdge={onEdge}
             onDropDayChange={setDropDayNo}
           />

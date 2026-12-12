@@ -7,11 +7,11 @@
  *   놓을 틈(gap)은 지금 보이는 목록의 항목 중앙선과 포인터 위치로 정한다.
  * - 다른 날로 옮기기
  *   - 날짜 탭 위에 놓으면 그날 끝으로 옮긴다(findDayTarget이 탭을 찾는다).
- *   - 화면 왼쪽·오른쪽 가장자리에 EDGE_DWELL_MS 머물면 onEdge로 앞·뒤 날짜를 연다. 끌기는 이어지고,
+ *   - 일정 패널 바깥 왼쪽·오른쪽(findEdge가 판정)에 EDGE_DWELL_MS 머물면 onEdge로 앞·뒤 날짜를 연다. 끌기는 이어지고,
  *     새로 보이는 날의 목록을 다시 재서 그 안에 놓을 수 있다.
  * - 놓으면 onDrop(source, target)을 부른다. 제자리 여부는 부르는 쪽이 판단한다.
  *   Esc·pointercancel은 끌기를 취소한다.
- * - 버튼·입력 위에서 누른 경우는 끌기로 보지 않는다(시각·위아래·다른 날 버튼이 그대로 동작).
+ * - 버튼·입력 위에서 누른 경우는 끌기로 보지 않는다(시각 버튼이 그대로 동작).
  */
 "use client";
 
@@ -20,8 +20,6 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 
 const LONG_PRESS_MS = 250;
 const MOVE_TOLERANCE_PX = 8;
-/** 가장자리로 보는 화면 좌우 폭 */
-export const EDGE_PX = 32;
 const EDGE_DWELL_MS = 600;
 
 function preventTouchScroll(event: TouchEvent) {
@@ -75,16 +73,18 @@ interface Options<T> {
   onDrop: (source: DragSource<T>, target: DropTarget) => void;
   /** 포인터 아래 날짜 탭의 day_no. 없으면 null */
   findDayTarget: (x: number, y: number) => number | null;
+  /** 포인터가 앞·뒤 날로 넘기는 영역에 있으면 그 방향 */
+  findEdge: (x: number) => EdgeDirection | null;
   onEdge: (direction: EdgeDirection) => void;
 }
 
-export function useReorderDrag<T>({ dayNo, count, disabled, onDrop, findDayTarget, onEdge }: Options<T>) {
+export function useReorderDrag<T>({ dayNo, count, disabled, onDrop, findDayTarget, findEdge, onEdge }: Options<T>) {
   const [drag, setDrag] = useState<DragState<T> | null>(null);
   const itemsRef = useRef<(HTMLElement | null)[]>([]);
   const pressRef = useRef<Press<T> | null>(null);
-  const latest = useRef({ dayNo, count, onDrop, findDayTarget, onEdge });
+  const latest = useRef({ dayNo, count, onDrop, findDayTarget, findEdge, onEdge });
   useLayoutEffect(() => {
-    latest.current = { dayNo, count, onDrop, findDayTarget, onEdge };
+    latest.current = { dayNo, count, onDrop, findDayTarget, findEdge, onEdge };
   });
 
   const end = useCallback(() => {
@@ -178,9 +178,7 @@ export function useReorderDrag<T>({ dayNo, count, disabled, onDrop, findDayTarge
         if (Math.hypot(event.clientX - press.startX, event.clientY - press.startY) > MOVE_TOLERANCE_PX) end();
         return;
       }
-      setEdge(
-        event.clientX < EDGE_PX ? "prev" : event.clientX > window.innerWidth - EDGE_PX ? "next" : null,
-      );
+      setEdge(latest.current.findEdge(event.clientX));
       update();
     }
     function onUp(event: PointerEvent) {

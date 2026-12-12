@@ -81,13 +81,12 @@
   color: var(--accent);
 }
 
-/* 끄는 동안 다른 날로 넘기는 화면 가장자리 안내 */
+/* 끄는 동안 다른 날로 넘기는 일정 패널 바깥 좌우 안내. 위치·폭은 패널 경계로 정한다. */
 .edge {
   position: fixed;
   top: 0;
   bottom: 0;
   z-index: 9;
-  width: 32px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -97,14 +96,6 @@
   color: var(--accent);
   background: rgb(37 99 235 / 0.08);
   pointer-events: none;
-}
-
-.edgePrev {
-  left: 0;
-}
-
-.edgeNext {
-  right: 0;
 }
 
 .edgeActive {
@@ -138,55 +129,7 @@
   cursor: default;
 }
 
-.moveButtons {
-  margin-left: auto;
-  display: grid;
-  gap: 4px;
-}
-
-.moveButtons button {
-  width: 36px;
-  height: 32px;
-  font-size: 12px;
-  color: var(--accent);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.moveButtons button:disabled {
-  color: var(--border);
-  cursor: default;
-}
-
-.dayButton {
-  margin-top: 4px;
-  min-height: 32px;
-  padding: 0 10px;
-  font: inherit;
-  font-size: 13px;
-  color: var(--accent);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.dayButton:disabled {
-  color: var(--text-muted);
-  cursor: default;
-}
-
-.panelDate {
-  font-weight: 400;
-  font-size: 13px;
-  opacity: 0.85;
-}
-
 .timeButton:focus-visible,
-.dayButton:focus-visible,
-.moveButtons button:focus-visible,
 .applyButton:focus-visible,
 .cancelButton:focus-visible {
   outline: 2px solid var(--accent);
