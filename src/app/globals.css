@@ -244,6 +244,72 @@ section h2 {
   color: var(--accent);
 }
 
+/* 번호 마커 지도 (S3·S4·S6 공통). 지도 제공자 연동 전 좌표 배치도 */
+.trip-map {
+  margin: 0 0 14px;
+}
+
+.trip-map svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.trip-map-bg {
+  fill: #eef2f7;
+  stroke: var(--border);
+}
+
+.trip-map-route {
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.6;
+}
+
+.trip-map-dot {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.trip-map-dot.is-pinned {
+  fill: var(--pin);
+}
+
+.trip-map-dot.is-dashed {
+  stroke: var(--text);
+  stroke-dasharray: 3 2;
+}
+
+.trip-map-label {
+  fill: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.trip-map-name {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: #eef2f7;
+  stroke-width: 3px;
+}
+
+.trip-map-empty {
+  fill: var(--text-muted);
+  font-size: 13px;
+}
+
+.trip-map-caption {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
 /* ---- S1 여행 정보 (F-01) · S2 자리 화면 ---- */
 .step-label {
   font-size: 12px;
