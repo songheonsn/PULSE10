@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 
-const LONG_PRESS_MS = 450;
+const LONG_PRESS_MS = 250;
 const MOVE_TOLERANCE_PX = 8;
 
 export interface DragState {
