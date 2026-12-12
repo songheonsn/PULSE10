@@ -11,7 +11,11 @@ export default function HomePage() {
   return (
     <>
       <p className="sample-note page-note">샘플 데이터 · docs/examples/busan-trip.json</p>
-      <TripReview key={busanSample.generatedDraft.trip.id} draft={busanSample.generatedDraft} />
+      <TripReview
+        key={busanSample.generatedDraft.trip.id}
+        draft={busanSample.generatedDraft}
+        editPlacesHref="/trip/edit-places"
+      />
     </>
   );
 }

@@ -3,6 +3,7 @@
  * 동선 생성·재계산 같은 기능 로직은 각 담당 범위에서 구현한다.
  */
 import type {
+  IsoTimestamp,
   ItineraryItem,
   LocalDate,
   LocalTime,
@@ -114,6 +115,12 @@ export function getListedPlaces(draft: TripDraft): { tripPlace: TripPlace; place
       const place = placeById.get(tripPlace.place_id);
       return place ? [{ tripPlace, place }] : [];
     });
+}
+
+/** '새로 추가': 직전 자동 생성·재구성(last_routed_at) 이후에 담은 장소. 생성 전이면 false */
+export function isNewlyAdded(tripPlace: TripPlace, lastRoutedAt: IsoTimestamp | null): boolean {
+  if (!lastRoutedAt) return false;
+  return Date.parse(tripPlace.added_at) > Date.parse(lastRoutedAt);
 }
 
 /** 담았지만 일정에 배치되지 않은 장소 (핀이 아닌 장소는 배치에서 빠질 수 있다) */

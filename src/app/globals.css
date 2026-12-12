@@ -310,6 +310,182 @@ section h2 {
   text-align: right;
 }
 
+/* S3 → S4 연결 */
+.review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.banner-link {
+  font-weight: 700;
+  color: var(--banner-text);
+}
+
+.small-button {
+  flex: none;
+  display: inline-block;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.small-button:disabled {
+  color: var(--text-muted);
+  background: var(--bg);
+  cursor: default;
+}
+
+.small-button.danger {
+  color: var(--pin);
+}
+
+/* S4 장소 추가·삭제 */
+.editor-header {
+  display: grid;
+  gap: 4px;
+}
+
+.back-link {
+  font-size: 13px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.step-label-s4 {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.editor-title {
+  font-size: 22px;
+}
+
+.place-search-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font: inherit;
+}
+
+.place-search-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.place-search-results {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.place-search-results li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.place-search-results li + li {
+  border-top: 1px solid var(--border);
+}
+
+.place-search-results .small-button {
+  margin-left: auto;
+}
+
+.editor-summary {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: -4px 0 6px;
+}
+
+.place-list-body {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.place-list .place-list-body .stop-category {
+  margin-left: 0;
+}
+
+.marker-new {
+  outline: 2px dashed var(--text);
+  outline-offset: 2px;
+}
+
+.new-badge {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  border: 1px dashed var(--accent);
+  border-radius: 4px;
+  padding: 0 4px;
+  vertical-align: middle;
+}
+
+.rebuild-bar {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  padding: 12px 0 4px;
+  background: var(--bg);
+}
+
+.rebuild-button {
+  width: 100%;
+  padding: 12px;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rebuild-button:disabled {
+  background: var(--border);
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.rebuild-error {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fdecef;
+  color: #9f1239;
+  font-size: 13px;
+}
+
+.rebuild-ok {
+  font-size: 13px;
+  color: var(--accent);
+}
+
 /* ---- S1 여행 정보 (F-01) · S2 자리 화면 ---- */
 .step-label {
   font-size: 12px;

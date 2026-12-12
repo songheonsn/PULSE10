@@ -7,6 +7,7 @@
  */
 "use client";
 
+import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import type { TripDraft } from "@/types";
 import { getDayMarkers } from "@/lib/map";
@@ -17,9 +18,11 @@ import { TripMap } from "./TripMap";
 
 interface TripReviewProps {
   draft: TripDraft;
+  /** S4 장소 추가·삭제 주소. 배너의 '장소 더 담기'와 장소 편집 버튼이 이 주소로 간다. */
+  editPlacesHref: string;
 }
 
-export function TripReview({ draft }: TripReviewProps) {
+export function TripReview({ draft, editPlacesHref }: TripReviewProps) {
   const { trip } = draft;
   const days = useMemo(() => groupByDay(draft), [draft]);
   const listed = useMemo(() => getListedPlaces(draft), [draft]);
@@ -50,11 +53,14 @@ export function TripReview({ draft }: TripReviewProps) {
         </ul>
       </header>
 
-      {/* F-06 배너. '장소 더 담기'로 S4 진입은 F-09 작업에서 연결한다. */}
+      {/* F-06 배너: 상태·문구는 F-01~F-06이 계산하고, 표시와 S4 연결은 S3가 맡는다. */}
       {trip.place_count_status !== "ok" && trip.place_count_message && (
-        <p className="banner" role="status">
-          {trip.place_count_message}
-        </p>
+        <div className="banner" role="status">
+          <p>{trip.place_count_message}</p>
+          <Link href={editPlacesHref} className="banner-link">
+            장소 더 담기
+          </Link>
+        </div>
       )}
 
       {unscheduled.length > 0 && (
@@ -63,6 +69,12 @@ export function TripReview({ draft }: TripReviewProps) {
           핀이 아닌 장소는 하루 시간 안에 들어가지 않으면 빠질 수 있습니다.
         </p>
       )}
+
+      <nav className="review-actions" aria-label="일정 편집">
+        <Link href={editPlacesHref} className="small-button">
+          장소 추가·삭제
+        </Link>
+      </nav>
 
       {selectedDay && (
         <section aria-label="일차별 일정" className="day-schedule">
