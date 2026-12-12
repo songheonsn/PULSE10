@@ -74,6 +74,53 @@
   pointer-events: none;
 }
 
+.ghostHint {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* 끄는 동안 다른 날로 넘기는 화면 가장자리 안내 */
+.edge {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 9;
+  width: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  background: rgb(37 99 235 / 0.08);
+  pointer-events: none;
+}
+
+.edgePrev {
+  left: 0;
+}
+
+.edgeNext {
+  right: 0;
+}
+
+.edgeActive {
+  color: #fff;
+  background: var(--accent);
+}
+
+/* 빈 날에 놓을 때 */
+.emptyDrop {
+  padding: 16px;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  color: var(--accent);
+  text-align: center;
+}
+
 .timeButton {
   font: inherit;
   font-weight: 700;
@@ -113,28 +160,55 @@
   cursor: default;
 }
 
+.dayButton {
+  margin-top: 4px;
+  min-height: 32px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.dayButton:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.panelDate {
+  font-weight: 400;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
 .timeButton:focus-visible,
-.moveButtons button:focus-visible {
+.dayButton:focus-visible,
+.moveButtons button:focus-visible,
+.applyButton:focus-visible,
+.cancelButton:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.timeForm {
+.panel {
   display: flex;
+  flex-wrap: wrap;
   align-items: end;
   gap: 8px;
   margin: 8px 0 4px 40px;
 }
 
-.timeForm label {
+.panel label {
   display: grid;
   gap: 4px;
   font-size: 13px;
   color: var(--text-muted);
 }
 
-.timeForm .text-input,
-.timeForm input {
+.panel input {
   width: 120px;
 }
 

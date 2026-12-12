@@ -4,12 +4,13 @@
  * 편집할 초안은 화면 사이 초안 저장소(sessionStorage)에서 읽고, 일정이 없으면 부산 샘플을 쓴다.
  * 수정할 때마다 applyManualEdit를 부르고, 성공하면 결과 초안으로 바꾼다.
  * 실패하면 이전 초안을 그대로 두고 오류 문구만 보여준다. 계산 중에는 다음 수정을 막는다.
+ * 다른 날로 옮기면 도착한 날을 열어 결과를 보여준다(출발한 날도 다시 계산된다).
  *
- * 지금 범위: 같은 날 안 순서 바꾸기, 방문 시각 수정. 다른 날로 옮기기와 '수정 완료 → S6'은 다음 단계에서 붙인다.
+ * '수정 완료 → S6'은 S6 단계에서 붙인다.
  */
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
 import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
@@ -17,6 +18,7 @@ import { busanSample } from "@/lib/sample";
 import { formatDateShort, formatTripLength, groupByDay } from "@/lib/trip";
 import type { LocalTime, ManualEdit, TripDraft, Uuid } from "@/types";
 import { EditableDay } from "./EditableDay";
+import type { EdgeDirection } from "./use-reorder-drag";
 import styles from "./ManualEdit.module.css";
 
 function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
@@ -33,6 +35,7 @@ export function ManualEditor() {
   const [status, setStatus] = useState("");
   const idPrefix = useId();
   const [selectedDayNo, setSelectedDayNo] = useState(1);
+  const [dropDayNo, setDropDayNo] = useState<number | null>(null);
 
   // sessionStorage는 브라우저에서만 읽을 수 있어 마운트 뒤에 불러온다.
   useEffect(() => setLoaded(loadEditingDraft()), []);
@@ -41,7 +44,22 @@ export function ManualEditor() {
   const days = useMemo(() => (draft ? groupByDay(draft) : []), [draft]);
   const selectedDay = days.find((day) => day.day_no === selectedDayNo) ?? days[0];
 
-  async function runEdit(edit: ManualEdit, done: string): Promise<boolean> {
+  /** 끄는 중 포인터 아래 날짜 탭 */
+  const findDayTarget = useCallback(
+    (x: number, y: number) => {
+      const tab = document.elementFromPoint(x, y)?.closest<HTMLElement>('[role="tab"]');
+      return tab ? (days.find((d) => tab.id === dayTabId(idPrefix, d.day_no))?.day_no ?? null) : null;
+    },
+    [days, idPrefix],
+  );
+
+  const onEdge = useCallback(
+    (direction: EdgeDirection) =>
+      setSelectedDayNo((current) => Math.min(Math.max(current + (direction === "prev" ? -1 : 1), 1), days.length)),
+    [days.length],
+  );
+
+  async function runEdit(edit: ManualEdit, done: string, showDayNo?: number): Promise<boolean> {
     if (!loaded || pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
@@ -55,7 +73,8 @@ export function ManualEditor() {
         return false;
       }
       setLoaded({ ...loaded, draft: result.draft });
-      setStatus(`${done} 이후 방문 시각과 이동시간을 다시 계산했어요.`);
+      if (showDayNo !== undefined) setSelectedDayNo(showDayNo);
+      setStatus(done);
       return true;
     } catch {
       setError("수정을 반영하지 못했어요. 다시 시도해 주세요.");
@@ -67,8 +86,30 @@ export function ManualEditor() {
     }
   }
 
-  function placeName(tripPlaceId: Uuid) {
-    return selectedDay?.entries.find((e) => e.tripPlace.id === tripPlaceId)?.place.name ?? "장소";
+  function moveItem(tripPlaceId: Uuid, toDayNo: number, toSeq: number | null) {
+    if (!draft) return Promise.resolve(false);
+    const item = draft.itinerary_items.find((i) => i.trip_place_id === tripPlaceId);
+    const name = days.flatMap((d) => d.entries).find((e) => e.tripPlace.id === tripPlaceId)?.place.name ?? "장소";
+    if (!item) return Promise.resolve(false);
+    const seq = toSeq ?? draft.itinerary_items.filter((i) => i.day_no === toDayNo).length + 1;
+    const edit: ManualEdit = { kind: "move", trip_place_id: tripPlaceId, to_day_no: toDayNo, to_seq: seq };
+    if (toDayNo === item.day_no) {
+      return runEdit(edit, `${name}을(를) ${seq}번째로 옮겼어요. 이후 방문 시각과 이동시간을 다시 계산했어요.`);
+    }
+    return runEdit(
+      edit,
+      `${name}을(를) ${item.day_no}일차에서 ${toDayNo}일차 ${seq}번째로 옮겼어요. ` +
+        `${item.day_no}일차와 ${toDayNo}일차의 방문 시각과 이동시간을 다시 계산했어요.`,
+      toDayNo,
+    );
+  }
+
+  function editTime(tripPlaceId: Uuid, arriveTime: LocalTime) {
+    const name = days.flatMap((d) => d.entries).find((e) => e.tripPlace.id === tripPlaceId)?.place.name ?? "장소";
+    return runEdit(
+      { kind: "time", trip_place_id: tripPlaceId, arrive_time: arriveTime },
+      `${name} 방문 시각을 ${arriveTime}로 정했어요. 이후 방문 시각과 이동시간을 다시 계산했어요.`,
+    );
   }
 
   if (!draft || !selectedDay) {
@@ -101,7 +142,13 @@ export function ManualEditor() {
       </p>
 
       <section aria-label="일차별 일정 수정" className="day-schedule">
-        <DayTabs days={days} selectedDayNo={selectedDay.day_no} onSelect={setSelectedDayNo} idPrefix={idPrefix} />
+        <DayTabs
+          days={days}
+          selectedDayNo={selectedDay.day_no}
+          onSelect={setSelectedDayNo}
+          idPrefix={idPrefix}
+          dropTargetDayNo={dropDayNo}
+        />
         <div
           role="tabpanel"
           id={dayPanelId(idPrefix, selectedDay.day_no)}
@@ -109,22 +156,15 @@ export function ManualEditor() {
           className="day"
         >
           <EditableDay
-            key={selectedDay.day_no}
             trip={trip}
             day={selectedDay}
+            days={days}
             pending={pending}
-            onMove={(tripPlaceId, toSeq) =>
-              runEdit(
-                { kind: "move", trip_place_id: tripPlaceId, to_day_no: selectedDay.day_no, to_seq: toSeq },
-                `${placeName(tripPlaceId)}을(를) ${toSeq}번째로 옮겼어요.`,
-              )
-            }
-            onTime={(tripPlaceId, arriveTime: LocalTime) =>
-              runEdit(
-                { kind: "time", trip_place_id: tripPlaceId, arrive_time: arriveTime },
-                `${placeName(tripPlaceId)} 방문 시각을 ${arriveTime}로 정했어요.`,
-              )
-            }
+            onMove={moveItem}
+            onTime={editTime}
+            findDayTarget={findDayTarget}
+            onEdge={onEdge}
+            onDropDayChange={setDropDayNo}
           />
         </div>
       </section>
