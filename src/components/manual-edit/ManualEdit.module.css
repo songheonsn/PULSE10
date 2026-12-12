@@ -90,12 +90,23 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  writing-mode: vertical-rl;
+  gap: 2px;
   font-size: 12px;
   font-weight: 700;
   color: var(--accent);
   background: rgb(37 99 235 / 0.08);
   pointer-events: none;
+}
+
+/* 'N일차'를 숫자까지 세우지 않고 위에서 아래로 한 줄로 쓴다. 화살표는 그 옆(가로)에 둔다. */
+.edgeLabel {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: 1px;
+}
+
+.edgeArrow {
+  font-size: 10px;
 }
 
 .edgeActive {

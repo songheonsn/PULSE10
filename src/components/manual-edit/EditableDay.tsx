@@ -223,7 +223,8 @@ function DragOverlay({ drag, days, dayNo, bounds }: DragOverlayProps) {
           className={`${styles.edge} ${drag.edge === "prev" ? styles.edgeActive : ""}`}
           style={{ left: 0, width: bounds.left }}
         >
-          ◀ {prev.day_no}일차
+          <span className={styles.edgeArrow}>◀</span>
+          <span className={styles.edgeLabel}>{prev.day_no}일차</span>
         </div>
       )}
       {next && (
@@ -231,7 +232,8 @@ function DragOverlay({ drag, days, dayNo, bounds }: DragOverlayProps) {
           className={`${styles.edge} ${drag.edge === "next" ? styles.edgeActive : ""}`}
           style={{ left: bounds.right, right: 0 }}
         >
-          {next.day_no}일차 ▶
+          <span className={styles.edgeLabel}>{next.day_no}일차</span>
+          <span className={styles.edgeArrow}>▶</span>
         </div>
       )}
       <div className={styles.ghost} style={{ left: drag.ghost.left, top: drag.ghost.top, width: drag.ghost.width }}>
