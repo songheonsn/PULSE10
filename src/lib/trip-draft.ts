@@ -60,7 +60,7 @@ export function validateTripInput(input: TripInput): TripInputErrors {
 }
 
 /** UTC ISO 8601, 초 단위 (예: "2026-12-10T08:00:00Z") */
-function toIsoTimestamp(date: Date): IsoTimestamp {
+export function toIsoTimestamp(date: Date): IsoTimestamp {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
