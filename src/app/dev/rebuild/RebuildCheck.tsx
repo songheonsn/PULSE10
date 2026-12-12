@@ -1,17 +1,14 @@
 "use client";
 
 /**
- * F-14 확인용 화면: 임시 S4 편집 → rebuildItinerary → S6(/trip/result?from=rebuild).
- * 성공하면 결과를 초안 저장소에 쓰고 S6으로 간다. S6의 '다시 수정'으로 돌아오면 그 결과에서 이어서 편집한다.
+ * F-14 확인용 화면: 임시 S4 편집 → rebuildItinerary → S6.
  *
  * 실제 S4(F-07~F-11)와 장소 편집 함수(F-01~F-06의 addPlace·removePlace·setPlacePinned)가 머지되기 전까지
  * 부산 샘플로 장소 담기·핀을 바꿔 보는 임시 입력이다. S4가 머지되면 S4의 '동선 다시 짜기'가
  * 같은 rebuildItinerary와 RebuildState 함수를 호출하게 하고 이 화면은 지운다.
  */
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { DRAFT_KEY, parseDraft, saveCurrentDraft } from "@/lib/draft-store";
-import { resultPath } from "@/lib/edit-result/routes";
+import { useRef, useState } from "react";
+import { RebuildResult } from "@/components/rebuild/RebuildResult";
 import { generateItinerary, type GenerateItinerary } from "@/lib/rebuild/generate-itinerary";
 import {
   applyRebuildResult,
@@ -175,15 +172,9 @@ function summarizeSchedule(draft: TripDraft): string[] {
 
 export function RebuildCheck() {
   const [state, setState] = useState<RebuildState>(() => createRebuildState(busanSample.generatedDraft));
-  const router = useRouter();
+  const [view, setView] = useState<"s4" | "s6">("s4");
   const [mode, setMode] = useState<GeneratorMode>("ok");
   const inFlight = useRef(false);
-
-  // S6에서 '다시 수정'으로 돌아오면 초안 저장소의 마지막 유효한 일정에서 시작한다. 없으면 부산 샘플.
-  useEffect(() => {
-    const stored = parseDraft(sessionStorage.getItem(DRAFT_KEY));
-    if (stored && stored.itinerary_items.length > 0) setState(createRebuildState(stored));
-  }, []);
 
   const { editingDraft, lastValidDraft, pending, error } = state;
 
@@ -197,13 +188,24 @@ export function RebuildCheck() {
     const result =
       mode === "ok" ? await rebuildItinerary(editingDraft) : await rebuildItineraryWith(editingDraft, generatorFor(mode));
     setState((s) => applyRebuildResult(s, result));
-    if (!result.ok) {
-      inFlight.current = false;
-      return;
-    }
-    // 성공 결과만 초안 저장소에 쓴다. 실패하면 저장소의 마지막 유효한 일정을 그대로 둔다.
-    saveCurrentDraft(result.draft);
-    router.push(resultPath("rebuild"));
+    inFlight.current = false;
+    if (result.ok) setView("s6");
+  }
+
+  if (view === "s6") {
+    return (
+      <>
+        <RebuildResult draft={lastValidDraft} />
+        <div className={styles.actions}>
+          <button type="button" className={styles.secondary} onClick={() => setView("s4")}>
+            다시 수정
+          </button>
+          <button type="button" className={styles.primary} disabled title="F-16 저장은 다음 작업 단위">
+            저장 (F-16 예정)
+          </button>
+        </div>
+      </>
+    );
   }
 
   const includedByPlaceId = new Map(editingDraft.trip_places.map((tp) => [tp.place_id, tp]));

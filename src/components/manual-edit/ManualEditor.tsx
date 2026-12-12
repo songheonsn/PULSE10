@@ -7,15 +7,13 @@
  * 실패하면 이전 초안을 그대로 두고 오류 문구를 보여준다. 계산 중에는 다음 수정을 막는다.
  * 다른 날로 옮기면 도착한 날을 열어 결과를 보여준다(출발한 날도 다시 계산된다).
  *
- * '수정 완료'는 현재 초안을 초안 저장소에 쓰고 S6(/trip/result?from=manual)으로 간다.
+ * '수정 완료 → S6'은 S6 단계에서 붙인다.
  */
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
-import { DRAFT_KEY, parseDraft, saveCurrentDraft } from "@/lib/draft-store";
-import { resultPath } from "@/lib/edit-result/routes";
+import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
 import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
 import { busanSample } from "@/lib/sample";
 import { formatDateShort, formatTripLength, groupByDay } from "@/lib/trip";
@@ -43,7 +41,6 @@ export function ManualEditor() {
   const [selectedDayNo, setSelectedDayNo] = useState(1);
   const [dropDayNo, setDropDayNo] = useState<number | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const router = useRouter();
 
   // sessionStorage는 브라우저에서만 읽을 수 있어 마운트 뒤에 불러온다.
   useEffect(() => setLoaded(loadEditingDraft()), []);
@@ -136,12 +133,6 @@ export function ManualEditor() {
     );
   }
 
-  function finishEditing() {
-    if (!draft || pendingRef.current) return;
-    saveCurrentDraft(draft);
-    router.push(resultPath("manual"));
-  }
-
   if (!draft || !selectedDay) {
     return (
       <main className="page">
@@ -201,10 +192,6 @@ export function ManualEditor() {
           />
         </div>
       </section>
-
-      <button type="button" className={`primary-button ${styles.finish}`} disabled={pending} onClick={finishEditing}>
-        수정 완료
-      </button>
     </main>
   );
 }
