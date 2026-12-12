@@ -1,0 +1,178 @@
+/* S5 동선 직접 수정 (F-12·F-13). 공통 타임라인 클래스(globals.css) 위에 편집용 표시만 더한다. */
+
+.hint {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.list[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.item {
+  position: relative;
+  border-radius: 10px;
+  /* 길게 누를 때 글자 선택·모바일 메뉴가 끼어들지 않게 한다. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.stop {
+  padding: 4px 0;
+}
+
+/* 끄는 동안 원래 자리 */
+.origin {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  background: var(--bg);
+}
+
+.origin .stop {
+  opacity: 0.45;
+}
+
+.originLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* 놓을 위치 표시. 레이아웃이 흔들리지 않도록 겹쳐 그린다. */
+.dropBefore::before,
+.dropAfter::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.dropBefore::before {
+  top: -3px;
+}
+
+.dropAfter::after {
+  bottom: -3px;
+}
+
+.ghost {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  pointer-events: none;
+}
+
+.timeButton {
+  font: inherit;
+  font-weight: 700;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  border-bottom: 1px dashed var(--accent);
+  padding: 0;
+  cursor: pointer;
+}
+
+.timeButton:disabled {
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: default;
+}
+
+.moveButtons {
+  margin-left: auto;
+  display: grid;
+  gap: 4px;
+}
+
+.moveButtons button {
+  width: 36px;
+  height: 32px;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.moveButtons button:disabled {
+  color: var(--border);
+  cursor: default;
+}
+
+.timeButton:focus-visible,
+.moveButtons button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.timeForm {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  margin: 8px 0 4px 40px;
+}
+
+.timeForm label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.timeForm .text-input,
+.timeForm input {
+  width: 120px;
+}
+
+.applyButton,
+.cancelButton {
+  min-height: 44px;
+  padding: 0 14px;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.applyButton {
+  color: #fff;
+  background: var(--accent);
+  border: 0;
+}
+
+.applyButton:disabled {
+  background: var(--border);
+  color: var(--text-muted);
+}
+
+.cancelButton {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.error {
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--pin);
+  background: #fff1f2;
+}
+
+.status {
+  font-size: 13px;
+  color: var(--text-muted);
+}
