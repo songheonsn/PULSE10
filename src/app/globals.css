@@ -232,6 +232,12 @@ section h2 {
   opacity: 0.85;
 }
 
+/* S5: 항목을 끌어 이 탭 위에 있을 때 */
+.day-tab[data-drop-target="true"] {
+  outline: 3px dashed var(--accent);
+  outline-offset: 2px;
+}
+
 .day-tab:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

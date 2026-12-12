@@ -1,0 +1,255 @@
+/* S5 동선 직접 수정 (F-12·F-13). 공통 타임라인 클래스(globals.css) 위에 편집용 표시만 더한다. */
+
+.hint {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.list[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.item {
+  position: relative;
+  border-radius: 10px;
+}
+
+.hintHandle {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* 드래그 손잡이: 여기를 길게 눌러 끈다. 손잡이 위에서는 스크롤·글자 선택·모바일 메뉴가 끼어들지 않게 한다. */
+.handle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 36px;
+  margin: -4px -6px 0 -6px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text-muted);
+  border-radius: 6px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.handle:hover {
+  color: var(--accent);
+  background: var(--bg);
+}
+
+.origin .handle {
+  cursor: grabbing;
+}
+
+.stop {
+  padding: 4px 0;
+}
+
+/* 끄는 동안 원래 자리 */
+.origin {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  background: var(--bg);
+}
+
+.origin .stop {
+  opacity: 0.45;
+}
+
+.originLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* 놓을 위치 표시. 레이아웃이 흔들리지 않도록 겹쳐 그린다. */
+.dropBefore::before,
+.dropAfter::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.dropBefore::before {
+  top: -3px;
+}
+
+.dropAfter::after {
+  bottom: -3px;
+}
+
+.ghost {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  pointer-events: none;
+}
+
+.ghostCancel {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.ghostHint {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* 끄는 중 일정 패널 바깥 좌우로 옮겼을 때만 그쪽에 보이는 앞·뒤 날 안내. 위치·폭은 패널 경계로 정한다. */
+.edge {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  /* 띠가 글자보다 좁으면(좁은 화면) 화면 밖이 아니라 패널 쪽으로 넘치게 화면 끝에 붙인다. */
+  justify-content: safe center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+/* 오른쪽 띠는 넘칠 때 붙는 시작점을 화면 오른쪽 끝으로 둔다. (safe는 쓰기 방향의 시작으로 물러난다) */
+.edgeNext {
+  direction: rtl;
+}
+
+.edgeNext .edgeTag {
+  direction: ltr;
+}
+
+.edgeTag {
+  flex: none;
+  white-space: nowrap;
+  padding: 4px 8px;
+  background: var(--accent);
+}
+
+/* 빈 날에 놓을 때 */
+.emptyDrop {
+  padding: 16px;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  color: var(--accent);
+  text-align: center;
+}
+
+.timeButton {
+  font: inherit;
+  font-weight: 700;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  border-bottom: 1px dashed var(--accent);
+  padding: 0;
+  cursor: pointer;
+}
+
+.timeButton:disabled {
+  color: var(--text-muted);
+  border-color: var(--border);
+  cursor: default;
+}
+
+.timeButton:focus-visible,
+.applyButton:focus-visible,
+.cancelButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin: 8px 0 4px 40px;
+}
+
+.panel label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.panel input {
+  width: 120px;
+}
+
+.applyButton,
+.cancelButton {
+  min-height: 44px;
+  padding: 0 14px;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.applyButton {
+  color: #fff;
+  background: var(--accent);
+  border: 0;
+}
+
+.applyButton:disabled {
+  background: var(--border);
+  color: var(--text-muted);
+}
+
+.cancelButton {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.error {
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--pin);
+  background: #fff1f2;
+}
+
+/* 화면에는 보이지 않고 화면 낭독기에만 읽히는 안내 */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.finish {
+  margin-top: 16px;
+}

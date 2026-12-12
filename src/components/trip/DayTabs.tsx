@@ -22,6 +22,8 @@ interface DayTabsProps {
   /** 탭 패널 id 접두사. 패널 id는 `${idPrefix}-panel-${day_no}` */
   idPrefix: string;
   label?: string;
+  /** S5에서 항목을 끌어 이 날짜 탭 위에 있을 때 강조한다. 없으면 표시하지 않는다. */
+  dropTargetDayNo?: number | null;
 }
 
 export function dayTabId(idPrefix: string, dayNo: number) {
@@ -32,7 +34,14 @@ export function dayPanelId(idPrefix: string, dayNo: number) {
   return `${idPrefix}-panel-${dayNo}`;
 }
 
-export function DayTabs({ days, selectedDayNo, onSelect, idPrefix, label = "날짜 선택" }: DayTabsProps) {
+export function DayTabs({
+  days,
+  selectedDayNo,
+  onSelect,
+  idPrefix,
+  label = "날짜 선택",
+  dropTargetDayNo = null,
+}: DayTabsProps) {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   // 좌우 화살표·Home·End로 탭 이동 (WAI-ARIA tabs 패턴)
@@ -67,6 +76,7 @@ export function DayTabs({ days, selectedDayNo, onSelect, idPrefix, label = "날�
             aria-controls={selected ? dayPanelId(idPrefix, day.day_no) : undefined}
             tabIndex={selected ? 0 : -1}
             className="day-tab"
+            data-drop-target={day.day_no === dropTargetDayNo || undefined}
             onClick={() => onSelect(day.day_no)}
             onKeyDown={(event) => handleKeyDown(event, index)}
           >
