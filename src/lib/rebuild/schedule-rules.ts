@@ -27,6 +27,24 @@ export function fitsOpeningHours(place: Place, weekday: Weekday, arrive: number,
   return ranges.some((r) => toMinutes(r.opens_at) <= arrive && leave <= toMinutes(r.closes_at));
 }
 
+/**
+ * earliest 이후 가장 이른 도착 시각(분). 문을 열기 전이면 여는 시각까지 기다린다.
+ * 하루 범위와 그 요일의 알려진 운영시간 안에 체류를 끝낼 수 없으면 null.
+ */
+export function earliestFittingArrive(
+  trip: Trip,
+  place: Place,
+  dayNo: number,
+  earliest: number,
+  stay: number,
+): number | null {
+  const ranges = place.opening_hours?.[weekdayOfDay(trip, dayNo)];
+  const candidates = [earliest, ...(ranges ?? []).map((r) => toMinutes(r.opens_at))]
+    .filter((t) => t >= earliest)
+    .sort((a, b) => a - b);
+  return candidates.find((arrive) => fitsVisitWindow(trip, place, dayNo, arrive, stay)) ?? null;
+}
+
 /** 하루 범위와 운영시간을 모두 지키는지 */
 export function fitsVisitWindow(trip: Trip, place: Place, dayNo: number, arrive: number, stay: number): boolean {
   const leave = arrive + stay;

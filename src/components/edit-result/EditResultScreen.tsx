@@ -1,0 +1,140 @@
+/**
+ * S6 수정 결과 확인.
+ *
+ * S4 '동선 다시 짜기'(F-14) 또는 S5 '수정 완료'(F-12·F-13)가 성공 결과를 초안 저장소에 쓰고 이 화면으로 온다.
+ * 날짜 탭·타임라인은 S3(F-07)의 DayTabs·DayTimeline을 그대로 쓰고, 수동 수정 항목에는 '다시 계산됨'을 켠다.
+ * 자동 재구성 결과면 핀 유지 안내를 보여준다. '다시 수정'은 들어온 편집 화면으로 돌아간다.
+ *
+ * '저장'은 S3과 같은 저장 동작(useSaveTrip → saveTrip, F-16)을 쓰고 성공하면 S7로 간다.
+ * 선택한 날짜의 지도(F-15)는 다음 단계에서 붙인다.
+ */
+"use client";
+
+import Link from "next/link";
+import { useId, useMemo, useState, useSyncExternalStore } from "react";
+import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
+import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
+import { DayTimeline } from "@/components/trip/DayTimeline";
+import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
+import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
+import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
+import type { TripDraft } from "@/types";
+import styles from "./EditResult.module.css";
+
+// sessionStorage는 탭 안에서 변경 이벤트가 없으므로 화면을 열 때 한 번 읽는다(S2와 같은 방식).
+const subscribe = () => () => {};
+const readDraftRaw = () => sessionStorage.getItem(DRAFT_KEY);
+const readOnServer = () => undefined;
+
+export function EditResultScreen({ source }: { source: EditSource | null }) {
+  // 서버 렌더링 중에는 undefined(읽는 중), 브라우저에서는 문자열 또는 null(없음)
+  const raw = useSyncExternalStore(subscribe, readDraftRaw, readOnServer);
+  const draft = useMemo(() => (raw === undefined ? null : parseDraft(raw)), [raw]);
+
+  if (raw === undefined) {
+    return (
+      <main className="page">
+        <p className="muted">결과를 불러오는 중…</p>
+      </main>
+    );
+  }
+
+  if (!draft || draft.itinerary_items.length === 0) {
+    return (
+      <main className="page">
+        <div className="notice">
+          <p>확인할 수정 결과가 없습니다.</p>
+          <Link href="/" className="primary-button">
+            일정 확인으로 가기
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
+  return <EditResult key={draft.trip.id} draft={draft} source={source} />;
+}
+
+function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | null }) {
+  const { trip } = draft;
+  const days = useMemo(() => groupByDay(draft), [draft]);
+  const listed = useMemo(() => getListedPlaces(draft), [draft]);
+  const unscheduled = useMemo(() => getUnscheduledPlaces(draft), [draft]);
+  const pinCount = listed.filter(({ tripPlace }) => tripPlace.is_pinned).length;
+
+  const idPrefix = useId();
+  const [selectedDayNo, setSelectedDayNo] = useState(1);
+  const selectedDay = days.find((day) => day.day_no === selectedDayNo) ?? days[0];
+  const { save, pending, error } = useSaveTrip(draft);
+
+  return (
+    <main className="page">
+      <header className="trip-header">
+        <p className="step-label">S6 · 수정 결과 확인</p>
+        <h1>{trip.city_name}</h1>
+        <p className="trip-period">
+          {formatDateShort(trip.start_date)} – {formatDateShort(trip.end_date)} · {formatTripLength(days.length)}
+        </p>
+        <ul className="trip-stats">
+          <li>{trip.party_size}명</li>
+          <li>장소 {listed.length}곳</li>
+          <li>핀 {pinCount}곳</li>
+          <li>
+            하루 {trip.day_start_time}–{trip.day_end_time}
+          </li>
+        </ul>
+      </header>
+
+      {source === "rebuild" && (
+        <p className="banner" role="status">
+          {pinCount > 0
+            ? `핀 장소 ${pinCount}곳을 모두 포함해 동선을 다시 짰어요. 핀 장소의 날짜·순서·시각은 바뀔 수 있어요.`
+            : "담은 장소로 동선을 다시 짰어요."}
+        </p>
+      )}
+
+      {unscheduled.length > 0 && (
+        <p className="empty" role="status">
+          일정에 넣지 못한 장소 {unscheduled.length}곳: {unscheduled.map(({ place }) => place.name).join(", ")}.
+          핀이 아닌 장소는 하루 시간 안에 들어가지 않으면 빠질 수 있습니다.
+        </p>
+      )}
+
+      {selectedDay && (
+        <section aria-label="일차별 수정 결과" className="day-schedule">
+          <DayTabs days={days} selectedDayNo={selectedDay.day_no} onSelect={setSelectedDayNo} idPrefix={idPrefix} />
+          <div
+            role="tabpanel"
+            id={dayPanelId(idPrefix, selectedDay.day_no)}
+            aria-labelledby={dayTabId(idPrefix, selectedDay.day_no)}
+            className="day"
+          >
+            <DayTimeline day={selectedDay} showRecalculated />
+          </div>
+        </section>
+      )}
+
+      {error && (
+        <p className={styles.error} role="alert">
+          {error}
+        </p>
+      )}
+
+      <div className={styles.actions}>
+        {source && (
+          <Link
+            href={EDIT_RETURN_PATH[source]}
+            className={styles.secondary}
+            aria-disabled={pending || undefined}
+            onClick={(event) => pending && event.preventDefault()}
+          >
+            다시 수정
+          </Link>
+        )}
+        <button type="button" className={styles.primary} disabled={pending} onClick={save}>
+          {pending ? "저장하는 중…" : "저장"}
+        </button>
+      </div>
+    </main>
+  );
+}
