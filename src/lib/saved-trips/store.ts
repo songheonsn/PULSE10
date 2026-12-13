@@ -32,20 +32,38 @@ function keyFor(userId: Uuid): string {
   return `${KEY_PREFIX}${userId}`;
 }
 
-function readRecords(userId: Uuid): Record<Uuid, SavedTripRecord> {
+/** 저장 값이 깨져 있을 때 원문을 옮겨 두는 키. 다음 저장이 원문을 덮어써도 남는다. */
+function corruptKeyFor(userId: Uuid): string {
+  return `${keyFor(userId)}:corrupt`;
+}
+
+/**
+ * 저장본 전체를 읽는다. 값이 JSON이 아니거나 객체가 아니면 corrupt: true와 빈 목록을 돌려준다.
+ * 깨진 값 때문에 목록과 저장이 계속 실패하지 않게 하려는 것이다(PR #13 리뷰).
+ */
+function readRecords(userId: Uuid): { records: Record<Uuid, SavedTripRecord>; corrupt: boolean } {
   const raw = localStorage.getItem(keyFor(userId));
-  if (!raw) return {};
-  const value: unknown = JSON.parse(raw);
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<Uuid, SavedTripRecord>) : {};
+  if (!raw) return { records: {}, corrupt: false };
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      return { records: value as Record<Uuid, SavedTripRecord>, corrupt: false };
+    }
+  } catch {
+    // 아래에서 깨진 값으로 처리한다.
+  }
+  return { records: {}, corrupt: true };
 }
 
 export const localSavedTripStore: SavedTripStore = {
   async readAll() {
-    return readRecords(getDeviceUserId());
+    return readRecords(getDeviceUserId()).records;
   },
   async put(record) {
     const userId = getDeviceUserId();
-    const records = readRecords(userId);
+    const { records, corrupt } = readRecords(userId);
+    // 깨진 원문은 지우지 않고 옆 키로 옮겨 둔 뒤 새 저장본으로 시작한다.
+    if (corrupt) localStorage.setItem(corruptKeyFor(userId), localStorage.getItem(keyFor(userId)) ?? "");
     records[record.draft.trip.id] = record;
     localStorage.setItem(keyFor(userId), JSON.stringify(records));
   },
