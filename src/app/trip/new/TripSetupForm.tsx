@@ -198,11 +198,6 @@ export default function TripSetupForm() {
       <button type="submit" className="primary-button" disabled={!isValid || submitting}>
         다음: 장소 정하기
       </button>
-      {!isValid && (
-        <p className="field-hint" aria-live="polite">
-          입력이 필요한 항목: {invalidFields.map((f) => FIELD_LABEL[f]).join(", ")}
-        </p>
-      )}
     </form>
   );
 }

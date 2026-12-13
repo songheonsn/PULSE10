@@ -3,8 +3,8 @@
  * 제공자를 붙일 때도 마커 목록(MapMarker[])은 그대로 넘기고, 이 파일의 투영 함수만 쓰지 않으면 된다.
  * 표시 규칙은 docs/design.md "지도 핀·마커"를 따른다.
  */
-import type { LatLng } from "@/types";
-import type { DaySchedule } from "./trip";
+import type { LatLng, TripDraft } from "@/types";
+import { getListedPlaces, type DaySchedule } from "./trip";
 
 /** 지도에 찍을 마커 한 개 */
 export interface MapMarker {
@@ -26,6 +26,21 @@ export function getDayMarkers(day: DaySchedule): MapMarker[] {
   return day.entries.map(({ item, tripPlace, place }) => ({
     id: tripPlace.id,
     label: item.seq,
+    name: place.name,
+    lat: place.lat,
+    lng: place.lng,
+    pinned: tripPlace.is_pinned,
+  }));
+}
+
+/**
+ * 담은 장소 전체의 마커 (S2 F-03, list_no 순).
+ * 목록(PlaceList)과 같은 getListedPlaces 결과로 만들므로 목록 번호와 마커 번호가 항상 같다.
+ */
+export function getListedMarkers(draft: TripDraft): MapMarker[] {
+  return getListedPlaces(draft).map(({ tripPlace, place }) => ({
+    id: tripPlace.id,
+    label: tripPlace.list_no,
     name: place.name,
     lat: place.lat,
     lng: place.lng,
