@@ -1,17 +1,18 @@
 /**
- * S4 장소 추가·삭제 (F-09). S3에서 넘겨받은 TripDraft를 편집한다.
+ * S4 장소 추가·삭제 (F-09)·핀 켜기·끄기 (F-10). S3에서 넘겨받은 TripDraft를 편집한다.
  * - 장소 검색 → 담기, 담은 목록에서 삭제 (공통 장소 기능: searchPlaces·addPlace·removePlace)
+ * - 장소별 핀 켜기·끄기 (F-04 setPlacePinned). '동선 다시 짜기'를 누른 시점의 핀 상태가 F-14로 간다.
  * - 직전 동선 생성(last_routed_at) 이후 담은 장소에 '새로 추가' 표시
  * - '동선 다시 짜기'로 편집한 초안을 F-14 rebuildItinerary에 넘긴다.
  *   화면 상태는 F-14의 RebuildState로 관리한다. 마지막 유효한 일정과 편집 중인 입력을 따로 두고,
  *   실패하면 편집한 목록을 그대로 두고 다시 시도할 수 있다.
  *
- * 장소 기능은 F-02(@/lib/place-search, @/lib/trip-places), 재구성은 F-14(@/lib/rebuild/rebuild-itinerary)를 쓴다.
+ * 장소·핀 기능은 F-02·F-04(@/lib/place-search, @/lib/trip-places), 재구성은 F-14(@/lib/rebuild/rebuild-itinerary)를 쓴다.
  * 성공하면 결과를 초안 저장소(@/lib/draft-store)에 쓰고 S6 수정 결과 확인(/trip/result?from=rebuild)으로 간다.
  * S6의 '다시 수정'은 이 화면으로 돌아오고, 저장소의 결과에서 이어서 편집한다.
  * 다시 짜지 않은 변경은 저장하지 않으므로, S3로 돌아가기 전에 안내하고 확인을 받는다.
  * 담은 장소 지도(F-11)는 목록과 같은 list_no 번호 마커로 그리고, '새로 추가'는 점선 마커로 구분한다.
- * 핀 변경(F-10)은 다음 작업에서 이 화면에 붙인다.
+ * 핀을 바꾸면(F-10) 지도 마커 색도 함께 바뀐다(getListedMarkers가 is_pinned를 읽음).
  */
 "use client";
 
@@ -20,7 +21,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Place, TripDraft } from "@/types";
 import { searchPlaces } from "@/lib/place-search";
-import { addPlace, findTripPlaceFor, removePlace } from "@/lib/trip-places";
+import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
 import { saveCurrentDraft } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
 import {
@@ -207,11 +208,14 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
           {listed.length}곳 · 핀 {pinCount}곳{newCount > 0 && ` · 새로 추가 ${newCount}곳`}
         </p>
         {listed.length > 0 && (
-          <TripMap
-            markers={markers}
-            center={{ lat: trip.city_lat, lng: trip.city_lng }}
-            label="담은 장소 지도"
-          />
+          <>
+            <TripMap
+              markers={markers}
+              center={{ lat: trip.city_lat, lng: trip.city_lng }}
+              label="담은 장소 지도"
+            />
+            <p className="list-hint">핀을 켠 장소는 동선을 다시 짤 때 꼭 포함됩니다. 날짜·순서·시각은 바뀔 수 있어요.</p>
+          </>
         )}
         {listed.length === 0 ? (
           <p className="empty">담은 장소가 없습니다. 위에서 장소를 검색해 담아 주세요.</p>
@@ -235,6 +239,16 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
                     </span>
                     <span className="stop-category">{place.category}</span>
                   </span>
+                  {/* 보이는 글자와 읽히는 이름을 같게 둔다(음성 명령으로 '핀 해제'를 눌러도 찾을 수 있게). */}
+                  <button
+                    type="button"
+                    className={`pin-toggle${tripPlace.is_pinned ? " is-on" : ""}`}
+                    aria-label={`${place.name} ${tripPlace.is_pinned ? "핀 해제" : "핀"}`}
+                    disabled={busy}
+                    onClick={() => edit(setPlacePinned(draft, tripPlace.id, !tripPlace.is_pinned))}
+                  >
+                    {tripPlace.is_pinned ? "핀 해제" : "핀"}
+                  </button>
                   <button
                     type="button"
                     className="small-button danger"
