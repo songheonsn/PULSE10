@@ -7,12 +7,9 @@
 
 export type EditSource = "rebuild" | "manual";
 
-/**
- * '다시 수정' 시 돌아갈 직전 편집 화면.
- * rebuild: 실제 S4(F-09)가 머지되면 S4 경로로 바꾼다. 그 전까지는 확인용 /dev/rebuild를 쓴다.
- */
+/** '다시 수정' 시 돌아갈 직전 편집 화면. rebuild는 S4 장소 추가·삭제(F-09), manual은 S5. */
 export const EDIT_RETURN_PATH: Record<EditSource, string> = {
-  rebuild: "/dev/rebuild",
+  rebuild: "/trip/edit-places",
   manual: "/trip/edit",
 };
 

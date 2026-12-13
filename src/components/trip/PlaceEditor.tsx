@@ -7,19 +7,21 @@
  *   실패하면 편집한 목록을 그대로 두고 다시 시도할 수 있다.
  *
  * 장소 기능은 F-02(@/lib/place-search, @/lib/trip-places), 재구성은 F-14(@/lib/rebuild/rebuild-itinerary)를 쓴다.
- * 성공하면 결과를 초안 저장소(@/lib/draft-store)에 써서 S3로 돌아가도 바뀐 일정이 보인다.
- * 다시 짜지 않은 변경은 저장하지 않으므로, 돌아가기 전에 안내하고 확인을 받는다.
- * 성공 후 S6(결과 확인) 이동은 S6 화면이 main에 들어오면 연결한다.
+ * 성공하면 결과를 초안 저장소(@/lib/draft-store)에 쓰고 S6 수정 결과 확인(/trip/result?from=rebuild)으로 간다.
+ * S6의 '다시 수정'은 이 화면으로 돌아오고, 저장소의 결과에서 이어서 편집한다.
+ * 다시 짜지 않은 변경은 저장하지 않으므로, S3로 돌아가기 전에 안내하고 확인을 받는다.
  * 핀 변경(F-10)과 S4 지도(F-11)는 다음 작업에서 이 화면에 붙인다.
  */
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Place, TripDraft } from "@/types";
 import { searchPlaces } from "@/lib/place-search";
 import { addPlace, findTripPlaceFor, removePlace } from "@/lib/trip-places";
 import { saveCurrentDraft } from "@/lib/draft-store";
+import { resultPath } from "@/lib/edit-result/routes";
 import {
   applyRebuildResult,
   createRebuildState,
@@ -28,6 +30,18 @@ import {
   type RebuildState,
 } from "@/lib/rebuild/rebuild-itinerary";
 import { getListedPlaces, isNewlyAdded } from "@/lib/trip";
+
+/**
+ * 두 초안의 담은 장소가 같은지. 같은 장소들이 같은 핀 상태로 담겨 있으면 같다고 본다.
+ * 동선 재구성은 담은 순서와 관계없이 방문 순서를 새로 정하므로 목록 순서는 비교하지 않는다.
+ * (지운 장소를 다시 담아 목록 끝으로 가도 변경이 아니다.)
+ */
+function sameListedPlaces(a: TripDraft, b: TripDraft): boolean {
+  if (a === b) return true;
+  if (a.trip_places.length !== b.trip_places.length) return false;
+  const pinnedByPlace = new Map(b.trip_places.map((tp) => [tp.place_id, tp.is_pinned]));
+  return a.trip_places.every((tp) => pinnedByPlace.get(tp.place_id) === tp.is_pinned);
+}
 
 interface PlaceEditorProps {
   draft: TripDraft;
@@ -38,8 +52,19 @@ interface PlaceEditorProps {
 export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps) {
   const ids = useId();
   const [rebuild, setRebuild] = useState<RebuildState>(() => createRebuildState(initialDraft));
-  // 직전 '동선 다시 짜기'가 성공했는지. 성공 안내에만 쓴다.
-  const [rebuilt, setRebuilt] = useState(false);
+  const router = useRouter();
+  // '동선 다시 짜기'에 성공해 S6로 이동하는 중. 이동하는 동안 다시 누르거나 편집하지 못하게 막는다.
+  const [leaving, setLeaving] = useState(false);
+  // 다시 짜는 중에 브라우저 뒤로 가기 등으로 화면을 떠나면, 늦게 온 결과로 저장·이동하지 않는다.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // 다시 짜는 중이거나 S6로 이동하는 중에는 S3로 돌아가는 링크도 막아 두 이동이 겹치지 않게 한다.
+  const busy = rebuild.pending || leaving;
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Place[]>([]);
   const searchSeq = useRef(0);
@@ -54,8 +79,12 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   const isNew = (tripPlace: (typeof listed)[number]["tripPlace"]) =>
     addedIds.has(tripPlace.id) || isNewlyAdded(tripPlace, trip.last_routed_at);
   const newCount = listed.filter(({ tripPlace }) => isNew(tripPlace)).length;
-  // 다시 짜지 않은 변경이 있다(편집 중인 입력이 마지막 유효한 일정과 다르다). 저장되지 않는다.
-  const unsaved = rebuild.editingDraft !== rebuild.lastValidDraft;
+  // 다시 짜지 않은 변경이 있다(담은 장소 목록이 마지막 유효한 일정과 다르다). 저장되지 않는다.
+  // 담았다가 바로 지워 목록이 처음과 같아지면 변경으로 보지 않는다.
+  const unsaved = useMemo(
+    () => !sameListedPlaces(rebuild.editingDraft, rebuild.lastValidDraft),
+    [rebuild.editingDraft, rebuild.lastValidDraft],
+  );
 
   // 입력할 때마다 검색한다. 늦게 도착한 이전 검색 결과는 버린다.
   useEffect(() => {
@@ -68,10 +97,9 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
 
   function edit(next: TripDraft) {
     // 다시 짜는 동안에는 목록을 바꾸지 않는다. 요청 중인 입력과 화면이 어긋나지 않게 하고 중복 요청을 막는다.
-    if (rebuild.pending || next === draft) return;
+    if (rebuild.pending || leaving || next === draft) return;
     // 목록이 바뀌면 이전 재구성 결과·오류 안내는 더 이상 맞지 않는다. 마지막 유효한 일정은 그대로 둔다.
     setRebuild((state) => ({ ...state, editingDraft: next, error: null }));
-    setRebuilt(false);
   }
 
   function handleAdd(place: Place) {
@@ -79,25 +107,30 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
     const added = findTripPlaceFor(next, place);
     if (next === draft || !added) return;
     edit(next);
-    if (!rebuild.pending) setAddedIds((ids) => new Set(ids).add(added.id));
+    if (!rebuild.pending && !leaving) setAddedIds((ids) => new Set(ids).add(added.id));
   }
 
   async function handleRebuild() {
-    if (rebuild.pending || listed.length === 0) return;
+    if (rebuild.pending || leaving || listed.length === 0) return;
     setRebuild(startRebuild);
-    setRebuilt(false);
     const result = await rebuildItinerary(draft);
+    if (!mounted.current) return;
     setRebuild((state) => applyRebuildResult(state, result));
-    setRebuilt(result.ok);
     if (result.ok) {
-      // 새 유효 일정을 S3와 함께 쓰는 초안 저장소에 둔다. '새로 추가' 기준도 이 결과로 바뀐다.
+      // 새 유효 일정을 S3·S6와 함께 쓰는 초안 저장소에 두고 S6에서 확인한다.
       saveCurrentDraft(result.draft);
       setAddedIds(new Set());
+      setLeaving(true);
+      router.push(resultPath("rebuild"));
     }
     // 실패하면 applyRebuildResult가 편집 중인 목록과 마지막 유효한 일정을 그대로 둔다.
   }
 
   function handleBack(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (busy) {
+      event.preventDefault();
+      return;
+    }
     if (
       unsaved &&
       !window.confirm("동선을 다시 짜지 않은 변경은 일정에 반영되지 않습니다. 변경을 버리고 일정 확인으로 돌아갈까요?")
@@ -111,7 +144,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   return (
     <main className="page">
       <header className="editor-header">
-        <Link href={backHref} className="back-link" onClick={handleBack}>
+        <Link href={backHref} className="back-link" aria-disabled={busy || undefined} onClick={handleBack}>
           ← 일정 확인
         </Link>
         <p className="step-label-s4">S4 · 장소 추가·삭제</p>
@@ -145,7 +178,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
                   <button
                     type="button"
                     className="small-button"
-                    disabled={added || rebuild.pending}
+                    disabled={added || rebuild.pending || leaving}
                     aria-label={added ? `${place.name} 담음` : `${place.name} 담기`}
                     onClick={() => handleAdd(place)}
                   >
@@ -190,7 +223,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
                     type="button"
                     className="small-button danger"
                     aria-label={`${place.name} 삭제`}
-                    disabled={rebuild.pending}
+                    disabled={rebuild.pending || leaving}
                     onClick={() => edit(removePlace(draft, tripPlace.id))}
                   >
                     삭제
@@ -210,19 +243,19 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
             {rebuild.error.message}
           </p>
         )}
-        {rebuilt && (
-          <p className="rebuild-ok">
-            새 동선을 만들었습니다. 장소 {rebuild.lastValidDraft.itinerary_items.length}곳을 배치했습니다. (결과 확인
-            화면 S6 연결 예정)
-          </p>
-        )}
         <button
           type="button"
           className="rebuild-button"
-          disabled={listed.length === 0 || rebuild.pending}
+          disabled={listed.length === 0 || rebuild.pending || leaving}
           onClick={handleRebuild}
         >
-          {rebuild.pending ? "동선을 다시 짜는 중…" : rebuild.error ? "다시 시도" : "동선 다시 짜기"}
+          {rebuild.pending
+            ? "동선을 다시 짜는 중…"
+            : leaving
+              ? "결과 화면으로 이동하는 중…"
+              : rebuild.error
+                ? "다시 시도"
+                : "동선 다시 짜기"}
         </button>
       </section>
     </main>
