@@ -369,6 +369,15 @@ section h2 {
   gap: 4px;
 }
 
+.unsaved-note {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--banner-bg);
+  color: var(--banner-text);
+  font-size: 13px;
+}
+
 .back-link {
   font-size: 13px;
   color: var(--accent);

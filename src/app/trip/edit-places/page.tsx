@@ -1,16 +1,15 @@
 /**
  * S4 장소 추가·삭제 (F-09).
- * 지금은 S3와 같은 부산 샘플 초안에서 시작한다. S3가 초안 저장소(@/lib/draft-store)에서
- * 초안을 읽게 되면, S4도 S3에서 보던 초안을 받아 열도록 함께 바꾼다.
+ * S3와 같은 현재 일정(초안 저장소, 없으면 부산 샘플)에서 편집을 시작한다.
+ * '동선 다시 짜기'에 성공하면 결과를 초안 저장소에 써서 S3에서도 바뀐 일정이 보인다.
  */
 import type { Metadata } from "next";
-import { PlaceEditor } from "@/components/trip/PlaceEditor";
-import { busanSample } from "@/lib/sample";
+import { CurrentPlaceEditor } from "@/components/trip/CurrentTrip";
 
 export const metadata: Metadata = {
   title: "장소 추가·삭제 · PULSE10",
 };
 
 export default function EditPlacesPage() {
-  return <PlaceEditor draft={busanSample.generatedDraft} backHref="/" />;
+  return <CurrentPlaceEditor backHref="/" />;
 }
