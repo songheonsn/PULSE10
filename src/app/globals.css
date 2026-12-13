@@ -607,6 +607,32 @@ section h2 {
   overflow-wrap: anywhere;
 }
 
+/* ---- S2 장소별 핀 켜기·끄기 (F-04) ---- */
+.list-hint {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.pin-toggle {
+  flex: none;
+  min-width: 64px;
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--pin);
+  background: var(--surface);
+  border: 1px solid var(--pin);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.pin-toggle.is-on {
+  color: #fff;
+  background: var(--pin);
+}
+
 /* ---- S2 담은 장소 지도 (F-03) ---- */
 .place-map-header,
 .map-dialog-header {

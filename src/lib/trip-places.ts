@@ -1,9 +1,9 @@
 /**
- * 담은 장소 편집 (F-02, docs/contracts.md의 addPlace·removePlace).
+ * 담은 장소 편집 (F-02·F-04, docs/contracts.md의 addPlace·removePlace·setPlacePinned).
  * S2와 S4가 함께 쓰는 순수 함수다. 입력 초안을 바꾸지 않고 변경된 초안을 새로 돌려준다.
  * 편집 대상은 provider_place_id가 아니라 trip_places.id다.
  */
-import type { Place, TripDraft, TripPlace, Uuid } from "@/types";
+import type { Place, ScheduleResult, TripDraft, TripPlace, Uuid } from "@/types";
 import { createUuid, toIsoTimestamp } from "./trip-draft";
 
 export interface PlaceEditOptions {
@@ -73,5 +73,50 @@ export function removePlace(draft: TripDraft, tripPlaceId: Uuid, options: PlaceE
     places: draft.places.filter((p) => usedPlaceIds.has(p.id)),
     trip_places,
     itinerary_items: draft.itinerary_items.filter((item) => item.trip_place_id !== tripPlaceId),
+  };
+}
+
+/**
+ * 담은 장소의 핀을 켜거나 끈다 (F-04). 목록 번호·장소 정보·현재 일정 항목은 그대로 두고 is_pinned만 바꾼다.
+ * 바뀐 핀 상태는 다음 동선 생성·재구성(generateItinerary) 입력으로 쓰인다.
+ * 없는 trip_places.id이거나 이미 같은 상태면 같은 초안을 그대로 돌려준다.
+ */
+export function setPlacePinned(
+  draft: TripDraft,
+  tripPlaceId: Uuid,
+  pinned: boolean,
+  options: PlaceEditOptions = {},
+): TripDraft {
+  const target = draft.trip_places.find((tp) => tp.id === tripPlaceId);
+  if (!target || target.is_pinned === pinned) return draft;
+
+  return {
+    ...draft,
+    trip: { ...draft.trip, updated_at: toIsoTimestamp(options.now ?? new Date()) },
+    trip_places: draft.trip_places.map((tp) => (tp.id === tripPlaceId ? { ...tp, is_pinned: pinned } : tp)),
+  };
+}
+
+/** 입력 초안의 핀 장소 중 결과 일정(itinerary_items)에 배치되지 않은 장소. list_no 순 */
+export function findMissingPinnedPlaces(input: TripDraft, output: TripDraft): TripPlace[] {
+  const scheduled = new Set(output.itinerary_items.map((item) => item.trip_place_id));
+  return input.trip_places
+    .filter((tp) => tp.is_pinned && !scheduled.has(tp.id))
+    .sort((a, b) => a.list_no - b.list_no);
+}
+
+/**
+ * 동선 생성 결과가 호출 시점의 핀 장소를 모두 포함하는지 확인한다 (F-04).
+ * 하나라도 빠졌으면 성공 결과를 NO_FEASIBLE_ROUTE 실패로 바꿔, 화면이 이전 초안과 편집 입력을 유지하게 한다.
+ * 핀 장소의 날짜·순서·시각은 재배치될 수 있으므로 포함 여부만 본다.
+ */
+export function ensurePinnedPlacesIncluded(input: TripDraft, result: ScheduleResult): ScheduleResult {
+  if (!result.ok) return result;
+  const missing = findMissingPinnedPlaces(input, result.draft);
+  if (missing.length === 0) return result;
+  return {
+    ok: false,
+    code: "NO_FEASIBLE_ROUTE",
+    message: `핀 장소 ${missing.length}곳을 일정에 넣지 못했어요. 핀이나 장소를 줄인 뒤 다시 시도해 주세요.`,
   };
 }
