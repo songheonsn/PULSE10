@@ -310,10 +310,18 @@ section h2 {
   text-align: right;
 }
 
-/* S3 → S4 연결 */
+/* S3 → S4 연결: 제목 줄 오른쪽의 여행 편집 버튼 */
+.trip-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .review-actions {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

@@ -39,7 +39,18 @@ export function TripReview({ draft, editPlacesHref }: TripReviewProps) {
   return (
     <main className="page">
       <header className="trip-header">
-        <h1>{trip.city_name}</h1>
+        {/*
+          여행 전체를 편집하는 버튼은 제목 줄 오른쪽에 둔다(날짜 탭 위에 두면 그날만 편집하는 버튼처럼 보인다).
+          S5 '순서·시간 수정'도 이 nav에 나란히 붙이고, 저장(F-16)은 화면 아래 고정 버튼으로 둔다.
+        */}
+        <div className="trip-title-row">
+          <h1>{trip.city_name}</h1>
+          <nav className="review-actions" aria-label="일정 편집">
+            <Link href={editPlacesHref} className="small-button">
+              장소 추가·삭제
+            </Link>
+          </nav>
+        </div>
         <p className="trip-period">
           {formatDateShort(trip.start_date)} – {formatDateShort(trip.end_date)} · {formatTripLength(days.length)}
         </p>
@@ -69,12 +80,6 @@ export function TripReview({ draft, editPlacesHref }: TripReviewProps) {
           핀이 아닌 장소는 하루 시간 안에 들어가지 않으면 빠질 수 있습니다.
         </p>
       )}
-
-      <nav className="review-actions" aria-label="일정 편집">
-        <Link href={editPlacesHref} className="small-button">
-          장소 추가·삭제
-        </Link>
-      </nav>
 
       {selectedDay && (
         <section aria-label="일차별 일정" className="day-schedule">
