@@ -3,6 +3,8 @@
  * 지금은 부산 샘플을 넣고, F-05 연동 후에는 generateItinerary 성공 결과의 draft를 그대로 넘긴다.
  *
  * 날짜 탭(DayTabs)과 타임라인(DayTimeline)은 S6에서도 같은 방식으로 재사용한다.
+ * 제목 줄에서 S4 '장소 추가·삭제'와 S5 '순서·시간 수정'으로 가고, 화면 아래 '저장'은 S6과 같은
+ * 저장 동작(useSaveTrip, F-16)을 써서 성공하면 S7 내 일정으로 간다.
  * 선택한 날짜(selectedDayNo) 하나로 타임라인과 지도(TripMap)를 함께 바꾼다.
  */
 "use client";
@@ -10,6 +12,7 @@
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import type { TripDraft } from "@/types";
+import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { getDayMarkers } from "@/lib/map";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
 import { DayTabs, dayPanelId, dayTabId } from "./DayTabs";
@@ -20,9 +23,11 @@ interface TripReviewProps {
   draft: TripDraft;
   /** S4 장소 추가·삭제 주소. 배너의 '장소 더 담기'와 장소 편집 버튼이 이 주소로 간다. */
   editPlacesHref: string;
+  /** S5 순서·시간 수정 주소 */
+  editOrderHref: string;
 }
 
-export function TripReview({ draft, editPlacesHref }: TripReviewProps) {
+export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewProps) {
   const { trip } = draft;
   const days = useMemo(() => groupByDay(draft), [draft]);
   const listed = useMemo(() => getListedPlaces(draft), [draft]);
@@ -35,19 +40,23 @@ export function TripReview({ draft, editPlacesHref }: TripReviewProps) {
   const [selectedDayNo, setSelectedDayNo] = useState(1);
   // 같은 여행에서 일수가 줄어 선택한 날짜가 없어지면 1일차를 보여준다.
   const selectedDay = days.find((day) => day.day_no === selectedDayNo) ?? days[0];
+  const { save, pending: saving, error: saveError } = useSaveTrip(draft);
 
   return (
     <main className="page">
       <header className="trip-header">
         {/*
           여행 전체를 편집하는 버튼은 제목 줄 오른쪽에 둔다(날짜 탭 위에 두면 그날만 편집하는 버튼처럼 보인다).
-          S5 '순서·시간 수정'도 이 nav에 나란히 붙이고, 저장(F-16)은 화면 아래 고정 버튼으로 둔다.
+          저장(F-16)은 화면 아래 고정 버튼으로 둔다.
         */}
         <div className="trip-title-row">
           <h1>{trip.city_name}</h1>
           <nav className="review-actions" aria-label="일정 편집">
             <Link href={editPlacesHref} className="small-button">
               장소 추가·삭제
+            </Link>
+            <Link href={editOrderHref} className="small-button">
+              순서·시간 수정
             </Link>
           </nav>
         </div>
@@ -106,6 +115,17 @@ export function TripReview({ draft, editPlacesHref }: TripReviewProps) {
           </div>
         </section>
       )}
+
+      <section className="bottom-bar" aria-label="일정 저장">
+        {saveError && (
+          <p className="bottom-bar-error" role="alert">
+            {saveError}
+          </p>
+        )}
+        <button type="button" className="bottom-bar-button" disabled={saving} onClick={save}>
+          {saving ? "저장하는 중…" : "저장"}
+        </button>
+      </section>
     </main>
   );
 }

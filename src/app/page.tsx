@@ -7,5 +7,5 @@
 import { CurrentTripReview } from "@/components/trip/CurrentTrip";
 
 export default function HomePage() {
-  return <CurrentTripReview editPlacesHref="/trip/edit-places" />;
+  return <CurrentTripReview editPlacesHref="/trip/edit-places" editOrderHref="/trip/edit" />;
 }
