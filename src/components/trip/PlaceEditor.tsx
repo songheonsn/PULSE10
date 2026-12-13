@@ -32,20 +32,15 @@ import {
 import { getListedPlaces, isNewlyAdded } from "@/lib/trip";
 
 /**
- * 두 초안의 담은 장소 목록이 같은지. 목록 번호 순으로 같은 장소·같은 핀 상태면 같다고 본다.
- * 동선 재구성 입력은 담은 장소와 핀 상태이므로, 이 둘이 같으면 다시 짤 변경이 없다.
+ * 두 초안의 담은 장소가 같은지. 같은 장소들이 같은 핀 상태로 담겨 있으면 같다고 본다.
+ * 동선 재구성은 담은 순서와 관계없이 방문 순서를 새로 정하므로 목록 순서는 비교하지 않는다.
+ * (지운 장소를 다시 담아 목록 끝으로 가도 변경이 아니다.)
  */
 function sameListedPlaces(a: TripDraft, b: TripDraft): boolean {
   if (a === b) return true;
-  const left = getListedPlaces(a);
-  const right = getListedPlaces(b);
-  return (
-    left.length === right.length &&
-    left.every(
-      ({ tripPlace }, i) =>
-        tripPlace.place_id === right[i].tripPlace.place_id && tripPlace.is_pinned === right[i].tripPlace.is_pinned,
-    )
-  );
+  if (a.trip_places.length !== b.trip_places.length) return false;
+  const pinnedByPlace = new Map(b.trip_places.map((tp) => [tp.place_id, tp.is_pinned]));
+  return a.trip_places.every((tp) => pinnedByPlace.get(tp.place_id) === tp.is_pinned);
 }
 
 interface PlaceEditorProps {
@@ -60,6 +55,16 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   const router = useRouter();
   // '동선 다시 짜기'에 성공해 S6로 이동하는 중. 이동하는 동안 다시 누르거나 편집하지 못하게 막는다.
   const [leaving, setLeaving] = useState(false);
+  // 다시 짜는 중에 브라우저 뒤로 가기 등으로 화면을 떠나면, 늦게 온 결과로 저장·이동하지 않는다.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // 다시 짜는 중이거나 S6로 이동하는 중에는 S3로 돌아가는 링크도 막아 두 이동이 겹치지 않게 한다.
+  const busy = rebuild.pending || leaving;
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Place[]>([]);
   const searchSeq = useRef(0);
@@ -109,6 +114,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
     if (rebuild.pending || leaving || listed.length === 0) return;
     setRebuild(startRebuild);
     const result = await rebuildItinerary(draft);
+    if (!mounted.current) return;
     setRebuild((state) => applyRebuildResult(state, result));
     if (result.ok) {
       // 새 유효 일정을 S3·S6와 함께 쓰는 초안 저장소에 두고 S6에서 확인한다.
@@ -121,6 +127,10 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   }
 
   function handleBack(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (busy) {
+      event.preventDefault();
+      return;
+    }
     if (
       unsaved &&
       !window.confirm("동선을 다시 짜지 않은 변경은 일정에 반영되지 않습니다. 변경을 버리고 일정 확인으로 돌아갈까요?")
@@ -134,7 +144,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   return (
     <main className="page">
       <header className="editor-header">
-        <Link href={backHref} className="back-link" onClick={handleBack}>
+        <Link href={backHref} className="back-link" aria-disabled={busy || undefined} onClick={handleBack}>
           ← 일정 확인
         </Link>
         <p className="step-label-s4">S4 · 장소 추가·삭제</p>

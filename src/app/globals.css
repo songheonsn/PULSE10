@@ -390,6 +390,11 @@ section h2 {
   text-decoration: none;
 }
 
+.back-link[aria-disabled] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
 .step-label-s4 {
   font-size: 12px;
   color: var(--text-muted);
