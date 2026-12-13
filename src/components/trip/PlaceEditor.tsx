@@ -31,6 +31,23 @@ import {
 } from "@/lib/rebuild/rebuild-itinerary";
 import { getListedPlaces, isNewlyAdded } from "@/lib/trip";
 
+/**
+ * 두 초안의 담은 장소 목록이 같은지. 목록 번호 순으로 같은 장소·같은 핀 상태면 같다고 본다.
+ * 동선 재구성 입력은 담은 장소와 핀 상태이므로, 이 둘이 같으면 다시 짤 변경이 없다.
+ */
+function sameListedPlaces(a: TripDraft, b: TripDraft): boolean {
+  if (a === b) return true;
+  const left = getListedPlaces(a);
+  const right = getListedPlaces(b);
+  return (
+    left.length === right.length &&
+    left.every(
+      ({ tripPlace }, i) =>
+        tripPlace.place_id === right[i].tripPlace.place_id && tripPlace.is_pinned === right[i].tripPlace.is_pinned,
+    )
+  );
+}
+
 interface PlaceEditorProps {
   draft: TripDraft;
   /** S3로 돌아가는 주소 */
@@ -57,8 +74,12 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   const isNew = (tripPlace: (typeof listed)[number]["tripPlace"]) =>
     addedIds.has(tripPlace.id) || isNewlyAdded(tripPlace, trip.last_routed_at);
   const newCount = listed.filter(({ tripPlace }) => isNew(tripPlace)).length;
-  // 다시 짜지 않은 변경이 있다(편집 중인 입력이 마지막 유효한 일정과 다르다). 저장되지 않는다.
-  const unsaved = rebuild.editingDraft !== rebuild.lastValidDraft;
+  // 다시 짜지 않은 변경이 있다(담은 장소 목록이 마지막 유효한 일정과 다르다). 저장되지 않는다.
+  // 담았다가 바로 지워 목록이 처음과 같아지면 변경으로 보지 않는다.
+  const unsaved = useMemo(
+    () => !sameListedPlaces(rebuild.editingDraft, rebuild.lastValidDraft),
+    [rebuild.editingDraft, rebuild.lastValidDraft],
+  );
 
   // 입력할 때마다 검색한다. 늦게 도착한 이전 검색 결과는 버린다.
   useEffect(() => {
