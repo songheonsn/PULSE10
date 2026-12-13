@@ -22,7 +22,7 @@ export function PlaceList({ items, onRemove }: PlaceListProps) {
         <ol className="place-list listed-places">
           {items.map(({ tripPlace, place }) => (
             <li key={tripPlace.id}>
-              <span className="marker" aria-hidden="true">
+              <span className={`marker${tripPlace.is_pinned ? " marker-pinned" : ""}`} aria-hidden="true">
                 {tripPlace.list_no}
               </span>
               <div className="place-info">
