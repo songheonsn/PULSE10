@@ -8,9 +8,12 @@
  * 다른 날로 옮기면 도착한 날을 열어 결과를 보여준다(출발한 날도 다시 계산된다).
  *
  * '수정 완료'는 현재 초안을 초안 저장소에 쓰고 S6(/trip/result?from=manual)으로 간다.
+ * '← 일정 확인'은 S3(/)로 돌아간다. '수정 완료' 전의 변경은 저장소에 쓰지 않으므로, 바꾼 것이 있으면
+ * 버리고 갈지 확인한다(S4와 같은 방식). 계산 중에는 누를 수 없다.
  */
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
@@ -40,6 +43,8 @@ function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
 
 export function ManualEditor() {
   const [loaded, setLoaded] = useState<{ draft: TripDraft; isSample: boolean } | null>(null);
+  // 이 화면에 들어올 때의 초안. 수정에 성공할 때마다 새 초안이 되므로, 이와 다르면 '수정 완료' 전의 변경이 있다.
+  const [openedDraft, setOpenedDraft] = useState<TripDraft | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +57,11 @@ export function ManualEditor() {
   const router = useRouter();
 
   // sessionStorage는 브라우저에서만 읽을 수 있어 마운트 뒤에 불러온다.
-  useEffect(() => setLoaded(loadEditingDraft()), []);
+  useEffect(() => {
+    const initial = loadEditingDraft();
+    setLoaded(initial);
+    setOpenedDraft(initial.draft);
+  }, []);
 
   const draft = loaded?.draft ?? null;
   const days = useMemo(() => (draft ? groupByDay(draft) : []), [draft]);
@@ -145,6 +154,20 @@ export function ManualEditor() {
     );
   }
 
+  function handleBack(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (pendingRef.current) {
+      event.preventDefault();
+      return;
+    }
+    const edited = draft !== null && draft !== openedDraft;
+    if (
+      edited &&
+      !window.confirm("'수정 완료'를 누르지 않은 변경은 일정에 반영되지 않습니다. 변경을 버리고 일정 확인으로 돌아갈까요?")
+    ) {
+      event.preventDefault();
+    }
+  }
+
   function finishEditing() {
     if (!draft || pendingRef.current) return;
     saveCurrentDraft(draft);
@@ -164,6 +187,9 @@ export function ManualEditor() {
     <main className="page">
       {loaded?.isSample && <p className="sample-note">샘플 데이터 · docs/examples/busan-trip.json</p>}
       <header className="trip-header">
+        <Link href="/" className="back-link" aria-disabled={pending || undefined} onClick={handleBack}>
+          ← 일정 확인
+        </Link>
         <p className="step-label">S5 · 동선 직접 수정</p>
         <h1>{trip.city_name}</h1>
         <p className="trip-period">

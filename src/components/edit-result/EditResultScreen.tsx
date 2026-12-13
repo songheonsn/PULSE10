@@ -4,6 +4,7 @@
  * S4 '동선 다시 짜기'(F-14) 또는 S5 '수정 완료'(F-12·F-13)가 성공 결과를 초안 저장소에 쓰고 이 화면으로 온다.
  * 날짜 탭·타임라인은 S3(F-07)의 DayTabs·DayTimeline을 그대로 쓰고, 수동 수정 항목에는 '다시 계산됨'을 켠다.
  * 자동 재구성 결과면 핀 유지 안내를 보여준다. '다시 수정'은 들어온 편집 화면으로 돌아간다.
+ * '← 일정 확인'은 S3(/)로 간다. 결과는 이미 초안 저장소에 있으므로 S3에서 저장 전 수정 결과가 그대로 보인다.
  *
  * '저장'은 S3과 같은 저장 동작(useSaveTrip → saveTrip, F-16)을 쓰고 성공하면 S7로 간다.
  * 선택한 날짜의 지도(F-15)는 다음 단계에서 붙인다.
@@ -70,6 +71,14 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
   return (
     <main className="page">
       <header className="trip-header">
+        <Link
+          href="/"
+          className="back-link"
+          aria-disabled={pending || undefined}
+          onClick={(event) => pending && event.preventDefault()}
+        >
+          ← 일정 확인
+        </Link>
         <p className="step-label">S6 · 수정 결과 확인</p>
         <h1>{trip.city_name}</h1>
         <p className="trip-period">
