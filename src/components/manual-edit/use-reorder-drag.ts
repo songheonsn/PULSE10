@@ -9,6 +9,10 @@
  * - 다른 날로 옮기기
  *   - 날짜 탭 위에 놓으면 그날 끝으로 옮긴다(findDayTarget이 탭을 찾는다).
  *   - 화면 좌우 넘기기 영역(findEdge가 판정)에 EDGE_DWELL_MS 머물면 onEdge로 앞·뒤 날을 한 번 연다.
+ *     휴대폰에서는 넘기기 영역이 카드 안쪽(손잡이 포함)과 겹치므로, 위치만으로 판단하지 않고 그쪽으로
+ *     EDGE_SWIPE_PX 넘게 옆으로 움직였을 때만 넘기기 영역으로 본다. 위아래로만 끌면 목록에 놓인다.
+ *     거리는 끄는 동안 가장 오른쪽(앞 날)·왼쪽(뒤 날)까지 간 x에서 잰다. 그래서 왼쪽 끝을 잡았어도
+ *     오른쪽으로 갔다가 돌아오면 앞 날로 넘길 수 있다.
  *     영역을 벗어났다가 다시 들어와야 다음 날로 넘어간다. 끌기는 이어지고, 새로 보이는 날의 목록 안에 놓을 수 있다.
  *   - 넘기기 영역에서 놓으면 취소한다.
  * - 끄는 동안 포인터가 화면 위·아래 끝 근처면 화면을, 날짜 탭 줄의 좌우 끝 근처면 탭 줄을 자동으로 스크롤한다.
@@ -25,6 +29,8 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 const LONG_PRESS_MS = 250;
 const MOVE_TOLERANCE_PX = 8;
 const EDGE_DWELL_MS = 600;
+/** 넘기기 영역으로 보려면 그쪽으로 옆으로 움직여야 하는 최소 거리 */
+const EDGE_SWIPE_PX = 40;
 /** 이 거리 안으로 화면 위·아래 끝에 다가가면 화면을 스크롤한다. */
 const SCROLL_ZONE_PX = 56;
 /** 이 거리 안으로 탭 줄 좌우 끝에 다가가면 탭 줄을 가로로 스크롤한다. */
@@ -83,6 +89,9 @@ interface Press<T> {
   frame: number | null;
   lastX: number;
   lastY: number;
+  /** 누른 뒤 포인터가 간 가장 왼쪽·오른쪽 x. 옆으로 움직인 거리를 잰다. */
+  minX: number;
+  maxX: number;
   /** 끌기 시작 후 값. mids는 보이는 날이 바뀌거나 화면이 스크롤되면 다시 잰다. */
   active: null | { mids: number[]; offsetY: number; left: number; width: number };
 }
@@ -179,12 +188,18 @@ export function useReorderDrag<T>(options: Options<T>) {
     [update],
   );
 
-  /** 포인터 위치가 넘기기 영역인지 본다. 날짜 탭 위는 넘기기 영역이 아니다. */
+  /**
+   * 포인터 위치가 넘기기 영역인지 본다. 날짜 탭 위는 넘기기 영역이 아니다.
+   * 영역 안이어도 그쪽으로 EDGE_SWIPE_PX 넘게 옆으로 움직이지 않았으면(위아래로만 끈 경우) 넘기기 영역이 아니다.
+   */
   const trackEdge = useCallback(() => {
     const press = pressRef.current;
     if (!press?.active) return;
-    const onTab = latest.current.findDayTarget(press.lastX, press.lastY) !== null;
-    setEdge(onTab ? null : latest.current.findEdge(press.lastX));
+    const x = press.lastX;
+    if (latest.current.findDayTarget(x, press.lastY) !== null) return setEdge(null);
+    const edge = latest.current.findEdge(x);
+    const swiped = edge === "prev" ? press.maxX - x >= EDGE_SWIPE_PX : edge === "next" ? x - press.minX >= EDGE_SWIPE_PX : false;
+    setEdge(swiped ? edge : null);
   }, [setEdge]);
 
   /** 끄는 동안 매 프레임: 포인터가 끝 근처면 화면·탭 줄을 스크롤하고 놓을 위치를 다시 잰다. */
@@ -262,6 +277,8 @@ export function useReorderDrag<T>(options: Options<T>) {
       if (!press || event.pointerId !== press.pointerId) return;
       press.lastX = event.clientX;
       press.lastY = event.clientY;
+      press.minX = Math.min(press.minX, event.clientX);
+      press.maxX = Math.max(press.maxX, event.clientX);
       if (!press.active) {
         if (Math.hypot(event.clientX - press.startX, event.clientY - press.startY) > MOVE_TOLERANCE_PX) end();
         return;
@@ -338,6 +355,8 @@ export function useReorderDrag<T>(options: Options<T>) {
           startY: event.clientY,
           lastX: event.clientX,
           lastY: event.clientY,
+          minX: event.clientX,
+          maxX: event.clientX,
           timer: setTimeout(activate, LONG_PRESS_MS),
           element: event.currentTarget,
           edge: null,
