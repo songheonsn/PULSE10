@@ -469,7 +469,8 @@ section h2 {
   vertical-align: middle;
 }
 
-.rebuild-bar {
+.rebuild-bar,
+.bottom-bar {
   position: sticky;
   bottom: 0;
   display: grid;
@@ -478,7 +479,8 @@ section h2 {
   background: var(--bg);
 }
 
-.rebuild-button {
+.rebuild-button,
+.bottom-bar-button {
   width: 100%;
   padding: 12px;
   border: none;
@@ -490,23 +492,21 @@ section h2 {
   cursor: pointer;
 }
 
-.rebuild-button:disabled {
+.rebuild-button:disabled,
+.bottom-bar-button:disabled {
   background: var(--border);
   color: var(--text-muted);
   cursor: default;
 }
 
-.rebuild-error {
+.rebuild-error,
+.bottom-bar-error {
+  margin: 0;
   padding: 10px 12px;
   border-radius: 8px;
   background: #fdecef;
   color: #9f1239;
   font-size: 13px;
-}
-
-.rebuild-ok {
-  font-size: 13px;
-  color: var(--accent);
 }
 
 /* ---- S1 여행 정보 (F-01) · S2 자리 화면 ---- */

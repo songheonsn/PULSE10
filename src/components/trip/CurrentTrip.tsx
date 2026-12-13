@@ -38,14 +38,19 @@ function Loading() {
 }
 
 /** S3 일정 확인: 현재 일정을 TripReview에 넘긴다. */
-export function CurrentTripReview({ editPlacesHref }: { editPlacesHref: string }) {
+export function CurrentTripReview({ editPlacesHref, editOrderHref }: { editPlacesHref: string; editOrderHref: string }) {
   const current = useCurrentTripDraft();
   if (!current) return <Loading />;
   return (
     <>
       {current.isSample && <p className="sample-note page-note">샘플 데이터 · docs/examples/busan-trip.json</p>}
       {/* 다른 여행으로 바뀌면 선택한 날짜 등 화면 상태를 처음부터 시작한다. */}
-      <TripReview key={current.draft.trip.id} draft={current.draft} editPlacesHref={editPlacesHref} />
+      <TripReview
+        key={current.draft.trip.id}
+        draft={current.draft}
+        editPlacesHref={editPlacesHref}
+        editOrderHref={editOrderHref}
+      />
     </>
   );
 }
