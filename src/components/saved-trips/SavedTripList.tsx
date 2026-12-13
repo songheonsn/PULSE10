@@ -4,6 +4,7 @@
  * - 현재 사용자의 저장본을 최근 저장 순 카드로 보여준다(listSavedTrips).
  * - 카드에는 여행지·기간·날짜·인원·담은 장소 수·핀 수·최종 저장 시각을 넣는다.
  * - 저장본이 없으면 빈 목록 안내를 보여준다. '새 여행 만들기'는 S1로 간다.
+ * - 저장 값이 깨져 읽지 못했으면 빈 목록 안내 대신 읽지 못했다고 알린다(저장이 사라진 것처럼 보이지 않게).
  * - 카드를 고르면 저장본을 새 편집 초안으로 만들어(loadSavedTrip) 초안 저장소에 쓰고 S3로 간다.
  *   S3는 초안 저장소의 일정을 읽어 보여준다(@/components/trip/CurrentTrip).
  */
@@ -30,7 +31,10 @@ function formatSavedAt(savedAt: IsoTimestamp): string {
   return `${pad(d.getMonth() + 1)}.${pad(d.getDate())} (${WEEKDAY_KO[d.getDay()]}) ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-type ListState = { status: "loading" } | { status: "error" } | { status: "ready"; cards: SavedTripCard[] };
+type ListState =
+  | { status: "loading" }
+  | { status: "error" }
+  | { status: "ready"; cards: SavedTripCard[]; unreadable: boolean };
 
 export function SavedTripList() {
   const router = useRouter();
@@ -43,7 +47,7 @@ export function SavedTripList() {
   useEffect(() => {
     let cancelled = false;
     listSavedTrips()
-      .then((cards) => !cancelled && setState({ status: "ready", cards }))
+      .then(({ cards, unreadable }) => !cancelled && setState({ status: "ready", cards, unreadable }))
       .catch(() => !cancelled && setState({ status: "error" }));
     return () => {
       cancelled = true;
@@ -82,7 +86,13 @@ export function SavedTripList() {
         </p>
       )}
 
-      {state.status === "ready" && state.cards.length === 0 && (
+      {state.status === "ready" && state.unreadable && (
+        <p className={styles.error} role="alert">
+          저장한 일정을 읽지 못했어요. 다시 저장하면 새로 시작합니다.
+        </p>
+      )}
+
+      {state.status === "ready" && !state.unreadable && state.cards.length === 0 && (
         <div className={styles.empty}>
           <p>아직 저장한 여행이 없어요.</p>
           <p className="muted">새 여행을 만들고 일정을 저장하면 여기에 모여요.</p>

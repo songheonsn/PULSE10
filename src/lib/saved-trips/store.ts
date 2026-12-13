@@ -17,9 +17,16 @@ export interface SavedTripRecord {
   saved_at: IsoTimestamp;
 }
 
+/** 현재 사용자의 저장본 전체. 저장 값이 깨져 읽지 못했으면 corrupt가 true이고 records는 비어 있다. */
+export interface SavedTripSnapshot {
+  /** trip_id → 저장본 */
+  records: Record<Uuid, SavedTripRecord>;
+  corrupt: boolean;
+}
+
 export interface SavedTripStore {
-  /** 현재 사용자의 저장본 전체 (trip_id → 저장본) */
-  readAll(): Promise<Record<Uuid, SavedTripRecord>>;
+  /** 현재 사용자의 저장본 전체와, 저장 값이 깨져 읽지 못했는지 */
+  readAll(): Promise<SavedTripSnapshot>;
   /** 저장본 하나를 넣거나 같은 trip_id를 덮어쓴다. 실패하면 예외를 던지고 이전 내용은 남는다. */
   put(record: SavedTripRecord): Promise<void>;
   /** 현재 사용자 ID */
@@ -32,7 +39,10 @@ function keyFor(userId: Uuid): string {
   return `${KEY_PREFIX}${userId}`;
 }
 
-/** 저장 값이 깨져 있을 때 원문을 옮겨 두는 키. 다음 저장이 원문을 덮어써도 남는다. */
+/**
+ * 저장 값이 깨져 있을 때 원문을 옮겨 두는 키. 다음 저장이 원문을 덮어써도 남는다.
+ * 처음 깨진 원문을 보존하려고, 이미 값이 있으면 다시 쓰지 않는다.
+ */
 function corruptKeyFor(userId: Uuid): string {
   return `${keyFor(userId)}:corrupt`;
 }
@@ -41,7 +51,7 @@ function corruptKeyFor(userId: Uuid): string {
  * 저장본 전체를 읽는다. 값이 JSON이 아니거나 객체가 아니면 corrupt: true와 빈 목록을 돌려준다.
  * 깨진 값 때문에 목록과 저장이 계속 실패하지 않게 하려는 것이다(PR #13 리뷰).
  */
-function readRecords(userId: Uuid): { records: Record<Uuid, SavedTripRecord>; corrupt: boolean } {
+function readRecords(userId: Uuid): SavedTripSnapshot {
   const raw = localStorage.getItem(keyFor(userId));
   if (!raw) return { records: {}, corrupt: false };
   try {
@@ -57,13 +67,17 @@ function readRecords(userId: Uuid): { records: Record<Uuid, SavedTripRecord>; co
 
 export const localSavedTripStore: SavedTripStore = {
   async readAll() {
-    return readRecords(getDeviceUserId()).records;
+    return readRecords(getDeviceUserId());
   },
   async put(record) {
     const userId = getDeviceUserId();
     const { records, corrupt } = readRecords(userId);
     // 깨진 원문은 지우지 않고 옆 키로 옮겨 둔 뒤 새 저장본으로 시작한다.
-    if (corrupt) localStorage.setItem(corruptKeyFor(userId), localStorage.getItem(keyFor(userId)) ?? "");
+    // 옆 키에 이미 원문이 있으면 처음 깨진 원문을 남기도록 건너뛴다.
+    const corruptKey = corruptKeyFor(userId);
+    if (corrupt && localStorage.getItem(corruptKey) === null) {
+      localStorage.setItem(corruptKey, localStorage.getItem(keyFor(userId)) ?? "");
+    }
     records[record.draft.trip.id] = record;
     localStorage.setItem(keyFor(userId), JSON.stringify(records));
   },
