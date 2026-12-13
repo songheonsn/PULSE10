@@ -7,6 +7,7 @@
  */
 "use client";
 
+import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import type { TripDraft } from "@/types";
 import { getDayMarkers } from "@/lib/map";
@@ -17,9 +18,11 @@ import { TripMap } from "./TripMap";
 
 interface TripReviewProps {
   draft: TripDraft;
+  /** S4 장소 추가·삭제 주소. 배너의 '장소 더 담기'와 장소 편집 버튼이 이 주소로 간다. */
+  editPlacesHref: string;
 }
 
-export function TripReview({ draft }: TripReviewProps) {
+export function TripReview({ draft, editPlacesHref }: TripReviewProps) {
   const { trip } = draft;
   const days = useMemo(() => groupByDay(draft), [draft]);
   const listed = useMemo(() => getListedPlaces(draft), [draft]);
@@ -36,7 +39,18 @@ export function TripReview({ draft }: TripReviewProps) {
   return (
     <main className="page">
       <header className="trip-header">
-        <h1>{trip.city_name}</h1>
+        {/*
+          여행 전체를 편집하는 버튼은 제목 줄 오른쪽에 둔다(날짜 탭 위에 두면 그날만 편집하는 버튼처럼 보인다).
+          S5 '순서·시간 수정'도 이 nav에 나란히 붙이고, 저장(F-16)은 화면 아래 고정 버튼으로 둔다.
+        */}
+        <div className="trip-title-row">
+          <h1>{trip.city_name}</h1>
+          <nav className="review-actions" aria-label="일정 편집">
+            <Link href={editPlacesHref} className="small-button">
+              장소 추가·삭제
+            </Link>
+          </nav>
+        </div>
         <p className="trip-period">
           {formatDateShort(trip.start_date)} – {formatDateShort(trip.end_date)} · {formatTripLength(days.length)}
         </p>
@@ -50,11 +64,14 @@ export function TripReview({ draft }: TripReviewProps) {
         </ul>
       </header>
 
-      {/* F-06 배너. '장소 더 담기'로 S4 진입은 F-09 작업에서 연결한다. */}
+      {/* F-06 배너: 상태·문구는 F-01~F-06이 계산하고, 표시와 S4 연결은 S3가 맡는다. */}
       {trip.place_count_status !== "ok" && trip.place_count_message && (
-        <p className="banner" role="status">
-          {trip.place_count_message}
-        </p>
+        <div className="banner" role="status">
+          <p>{trip.place_count_message}</p>
+          <Link href={editPlacesHref} className="banner-link">
+            장소 더 담기
+          </Link>
+        </div>
       )}
 
       {unscheduled.length > 0 && (

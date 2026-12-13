@@ -1,17 +1,11 @@
 /**
  * 첫 화면: S3 일정 확인(F-07).
- * 지금은 부산 샘플의 generated.draft를 넣는다. F-05 연동 후에는 generateItinerary 성공 결과의
- * draft를 TripReview에 넘기면 된다(입력 형태는 같은 TripDraft).
- * key에 trip.id를 넣어 다른 여행으로 바뀌면 선택한 날짜 등 화면 상태를 처음부터 시작한다.
+ * 화면 사이 초안 저장소의 현재 일정(S4 '동선 다시 짜기' 성공 결과 등)을 보여 주고,
+ * 없으면 부산 샘플의 generated.draft를 보여 준다. F-05 연동 후에는 generateItinerary 성공 결과가
+ * 같은 저장소에 쓰여 그대로 열린다(입력 형태는 같은 TripDraft).
  */
-import { TripReview } from "@/components/trip/TripReview";
-import { busanSample } from "@/lib/sample";
+import { CurrentTripReview } from "@/components/trip/CurrentTrip";
 
 export default function HomePage() {
-  return (
-    <>
-      <p className="sample-note page-note">샘플 데이터 · docs/examples/busan-trip.json</p>
-      <TripReview key={busanSample.generatedDraft.trip.id} draft={busanSample.generatedDraft} />
-    </>
-  );
+  return <CurrentTripReview editPlacesHref="/trip/edit-places" />;
 }
