@@ -10,7 +10,8 @@
  * 성공하면 결과를 초안 저장소(@/lib/draft-store)에 쓰고 S6 수정 결과 확인(/trip/result?from=rebuild)으로 간다.
  * S6의 '다시 수정'은 이 화면으로 돌아오고, 저장소의 결과에서 이어서 편집한다.
  * 다시 짜지 않은 변경은 저장하지 않으므로, S3로 돌아가기 전에 안내하고 확인을 받는다.
- * 핀 변경(F-10)과 S4 지도(F-11)는 다음 작업에서 이 화면에 붙인다.
+ * 담은 장소 지도(F-11)는 목록과 같은 list_no 번호 마커로 그리고, '새로 추가'는 점선 마커로 구분한다.
+ * 핀 변경(F-10)은 다음 작업에서 이 화면에 붙인다.
  */
 "use client";
 
@@ -30,6 +31,8 @@ import {
   type RebuildState,
 } from "@/lib/rebuild/rebuild-itinerary";
 import { getListedPlaces, isNewlyAdded } from "@/lib/trip";
+import { getListedMarkers } from "@/lib/map";
+import { TripMap } from "./TripMap";
 
 /**
  * 두 초안의 담은 장소가 같은지. 같은 장소들이 같은 핀 상태로 담겨 있으면 같다고 본다.
@@ -78,7 +81,10 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   const pinCount = listed.filter(({ tripPlace }) => tripPlace.is_pinned).length;
   const isNew = (tripPlace: (typeof listed)[number]["tripPlace"]) =>
     addedIds.has(tripPlace.id) || isNewlyAdded(tripPlace, trip.last_routed_at);
-  const newCount = listed.filter(({ tripPlace }) => isNew(tripPlace)).length;
+  const newIds = new Set(listed.filter(({ tripPlace }) => isNew(tripPlace)).map(({ tripPlace }) => tripPlace.id));
+  const newCount = newIds.size;
+  // 목록과 같은 getListedPlaces 순서로 만든 마커라 목록 번호와 마커 번호가 같다. '새로 추가'는 점선.
+  const markers = getListedMarkers(draft).map((marker) => ({ ...marker, dashed: newIds.has(marker.id) }));
   // 다시 짜지 않은 변경이 있다(담은 장소 목록이 마지막 유효한 일정과 다르다). 저장되지 않는다.
   // 담았다가 바로 지워 목록이 처음과 같아지면 변경으로 보지 않는다.
   const unsaved = useMemo(
@@ -197,6 +203,13 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
         <p className="editor-summary">
           {listed.length}곳 · 핀 {pinCount}곳{newCount > 0 && ` · 새로 추가 ${newCount}곳`}
         </p>
+        {listed.length > 0 && (
+          <TripMap
+            markers={markers}
+            center={{ lat: trip.city_lat, lng: trip.city_lng }}
+            label="담은 장소 지도"
+          />
+        )}
         {listed.length === 0 ? (
           <p className="empty">담은 장소가 없습니다. 위에서 장소를 검색해 담아 주세요.</p>
         ) : (
