@@ -79,9 +79,12 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   const { trip } = draft;
   const listed = useMemo(() => getListedPlaces(draft), [draft]);
   const pinCount = listed.filter(({ tripPlace }) => tripPlace.is_pinned).length;
-  const isNew = (tripPlace: (typeof listed)[number]["tripPlace"]) =>
-    addedIds.has(tripPlace.id) || isNewlyAdded(tripPlace, trip.last_routed_at);
-  const newIds = new Set(listed.filter(({ tripPlace }) => isNew(tripPlace)).map(({ tripPlace }) => tripPlace.id));
+  // '새로 추가'한 trip_place id. 목록 배지·요약 개수·지도 점선 마커가 모두 이 집합 하나로 판정한다.
+  const newIds = new Set(
+    listed
+      .filter(({ tripPlace }) => addedIds.has(tripPlace.id) || isNewlyAdded(tripPlace, trip.last_routed_at))
+      .map(({ tripPlace }) => tripPlace.id),
+  );
   const newCount = newIds.size;
   // 목록과 같은 getListedPlaces 순서로 만든 마커라 목록 번호와 마커 번호가 같다. '새로 추가'는 점선.
   const markers = getListedMarkers(draft).map((marker) => ({ ...marker, dashed: newIds.has(marker.id) }));
@@ -215,7 +218,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
         ) : (
           <ol className="place-list">
             {listed.map(({ tripPlace, place }) => {
-              const isNewPlace = isNew(tripPlace);
+              const isNewPlace = newIds.has(tripPlace.id);
               return (
                 <li key={tripPlace.id}>
                   <span
