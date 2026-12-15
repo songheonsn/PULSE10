@@ -38,7 +38,9 @@ export function TripMap({
 }: TripMapProps) {
   const viewport = VIEWPORTS[size];
   const points = projectToViewport(markers, center, viewport);
-  const routeText = markers.map((m) => `${m.label} ${m.name}${m.pinned ? "(핀)" : ""}`).join(" → ");
+  const routeText = markers
+    .map((m) => `${m.label} ${m.name}${m.pinned ? "(핀)" : ""}${m.dashed ? "(새로 추가)" : ""}`)
+    .join(" → ");
 
   return (
     <figure className="trip-map">
