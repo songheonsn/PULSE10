@@ -3,8 +3,9 @@
  * - 일정 항목이 있는 초안(S4 '동선 다시 짜기' 성공 결과 등)이 있으면 그 초안을 쓴다.
  * - 없으면(처음 열었거나 S1·S2에서 장소만 담은 상태) 부산 샘플의 생성 결과를 쓴다.
  *   S2 '동선 만들기'(F-05) 성공 결과는 저장소에 쓰여 샘플 대신 열린다.
- * - S3에서는 S1·S2에서 만든 여행이 아직 동선 생성 전이면 샘플 대신 S2로 가는 안내를 보여준다
- *   (사용자의 여행과 부산 샘플을 혼동하지 않게).
+ * - S3·S4 모두 S1·S2에서 만든 여행이 아직 동선 생성 전이면 샘플 대신 S2로 가는 안내를 보여준다
+ *   (사용자의 여행과 부산 샘플을 혼동하지 않게). S4에서 샘플을 열면 '동선 다시 짜기' 결과가
+ *   저장소의 사용자 초안을 덮어쓰므로, S4 주소로 바로 들어와도 편집기를 열지 않는다.
  */
 "use client";
 
@@ -48,29 +49,35 @@ function Loading() {
   );
 }
 
+/** 동선 생성 전 여행 안내(S3·S4 공통). 샘플 대신 S2로 보낸다. */
+function UngeneratedNotice({ draft }: { draft: TripDraft }) {
+  return (
+    <main className="page">
+      <div className="notice" role="status">
+        <p>
+          {draft.trip.city_name} 여행은 아직 동선을 만들지 않았습니다. 장소 정하기에서 장소를 담고 &apos;동선 만들기&apos;를
+          눌러 주세요.
+        </p>
+        <Link href="/trip/places" className="primary-button">
+          장소 정하기로 가기
+        </Link>
+      </div>
+    </main>
+  );
+}
+
+function SampleNote() {
+  return <p className="sample-note page-note">샘플 데이터 · docs/examples/busan-trip.json</p>;
+}
+
 /** S3 일정 확인: 현재 일정을 TripReview에 넘긴다. */
 export function CurrentTripReview({ editPlacesHref, editOrderHref }: { editPlacesHref: string; editOrderHref: string }) {
   const current = useCurrentTripDraft();
   if (!current) return <Loading />;
-  if (current.ungenerated) {
-    const { trip } = current.ungenerated;
-    return (
-      <main className="page">
-        <div className="notice" role="status">
-          <p>
-            {trip.city_name} 여행은 아직 동선을 만들지 않았습니다. 장소 정하기에서 장소를 담고 &apos;동선 만들기&apos;를 눌러
-            주세요.
-          </p>
-          <Link href="/trip/places" className="primary-button">
-            장소 정하기로 가기
-          </Link>
-        </div>
-      </main>
-    );
-  }
+  if (current.ungenerated) return <UngeneratedNotice draft={current.ungenerated} />;
   return (
     <>
-      {current.isSample && <p className="sample-note page-note">샘플 데이터 · docs/examples/busan-trip.json</p>}
+      {current.isSample && <SampleNote />}
       {!current.isSample && isDevelopmentTravelProvider && (
         <p className="sample-note page-note">이동시간은 개발용 어림값입니다 (실제 이동 서비스 연동 전)</p>
       )}
@@ -89,5 +96,11 @@ export function CurrentTripReview({ editPlacesHref, editOrderHref }: { editPlace
 export function CurrentPlaceEditor({ backHref }: { backHref: string }) {
   const current = useCurrentTripDraft();
   if (!current) return <Loading />;
-  return <PlaceEditor key={current.draft.trip.id} draft={current.draft} backHref={backHref} />;
+  if (current.ungenerated) return <UngeneratedNotice draft={current.ungenerated} />;
+  return (
+    <>
+      {current.isSample && <SampleNote />}
+      <PlaceEditor key={current.draft.trip.id} draft={current.draft} backHref={backHref} />
+    </>
+  );
 }
