@@ -104,13 +104,15 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
             aria-labelledby={dayTabId(idPrefix, selectedDay.day_no)}
             className="day"
           >
-            <TripMap
-              markers={getDayMarkers(selectedDay)}
-              center={{ lat: trip.city_lat, lng: trip.city_lng }}
-              showRoute
-              label={`${selectedDay.day_no}일차 방문 순서 지도`}
-              emptyMessage="이 날은 배치된 장소가 없습니다."
-            />
+            {/* 빈 날은 지도를 그리지 않는다. 같은 안내를 DayTimeline이 보여 주므로 두 번 나오지 않게 한다. */}
+            {selectedDay.entries.length > 0 && (
+              <TripMap
+                markers={getDayMarkers(selectedDay)}
+                center={{ lat: trip.city_lat, lng: trip.city_lng }}
+                showRoute
+                label={`${selectedDay.day_no}일차 방문 순서 지도`}
+              />
+            )}
             <DayTimeline day={selectedDay} />
           </div>
         </section>
