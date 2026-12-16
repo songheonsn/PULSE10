@@ -20,7 +20,8 @@
  * 6. 확정: 날짜별로 실제 출발 시각을 넣어 getTravelLeg를 다시 부르고 도착 시각을 계산한다.
  *    (실제 제공자는 출발 시각에 따라 값이 달라질 수 있다) 맞지 않게 된 핀이 아닌 장소는 뺀다.
  *
- * 비용 = 이동 분 + 대기 분 × 0.3. 장소 수를 늘리는 것이 먼저이고, 같은 장소 수에서 비용을 줄인다.
+ * 비용 = 이동 분 + 대기 분 × 0.3 + 0.5 × (하루 사용 분)² ÷ 하루 길이(날짜 균형).
+ * 장소 수를 늘리는 것이 먼저이고, 같은 장소 수에서 비용을 줄인다.
  */
 import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
 import { earliestFittingArrive, toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
@@ -30,6 +31,12 @@ import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, 
 
 const RETRY_HINT = "핀이나 장소를 바꾼 뒤 다시 시도해 주세요.";
 const WAIT_WEIGHT = 0.3;
+/**
+ * 날짜 균형 가중치. 하루 사용 시간(첫 도착~마지막 체류 종료)의 제곱에 비례하는 벌점을 더해
+ * 한 날에 몰고 다른 날을 비우는 배치보다 고르게 나눈 배치를 고른다. (60분짜리 장소 하나를 꽉 찬 날에서
+ * 한가한 날로 옮길 때 이동이 30분 안팎 늘어나는 정도까지는 균형을 택한다)
+ */
+const BALANCE_WEIGHT = 0.5;
 const EPS = 1e-6;
 /** 운영시간이 짧아 기본 체류를 다 못 채울 때 줄일 수 있는 최소 체류 분 */
 export const MIN_STAY_MINUTES = 30;
@@ -71,6 +78,8 @@ interface DaySim {
   arrives: number[];
   travel: number;
   wait: number;
+  /** 하루 시작부터 마지막 체류 종료까지 분 */
+  busy: number;
 }
 
 class PlanningError extends Error {}
@@ -137,6 +146,7 @@ class RoutePlanner {
   readonly routes: number[][];
   private readonly costs: number[];
   private readonly dayStart: number;
+  private readonly dayLength: number;
   private readonly trip: Trip;
   private readonly nodes: Node[];
   private readonly matrix: number[][];
@@ -148,6 +158,7 @@ class RoutePlanner {
     this.routes = Array.from({ length: dayCount }, () => []);
     this.costs = Array.from({ length: dayCount }, () => 0);
     this.dayStart = toMinutes(trip.day_start_time);
+    this.dayLength = Math.max(1, toMinutes(trip.day_end_time) - this.dayStart);
   }
 
   /** 행렬 이동 분으로 그날 경로의 시각을 계산한다. 하루 범위·운영시간을 못 지키면 null */
@@ -167,13 +178,14 @@ class RoutePlanner {
       arrives.push(arrive);
       leave = arrive + node.stay;
     }
-    return { arrives, travel, wait };
+    return { arrives, travel, wait, busy: leave - this.dayStart };
   }
 
   cost(day: number, route: number[]): number {
     if (route.length === 0) return 0;
     const sim = this.simulate(day, route);
-    return sim ? sim.travel + WAIT_WEIGHT * sim.wait : Infinity;
+    if (!sim) return Infinity;
+    return sim.travel + WAIT_WEIGHT * sim.wait + (BALANCE_WEIGHT * sim.busy * sim.busy) / this.dayLength;
   }
 
   setRoute(day: number, route: number[]): void {
