@@ -21,6 +21,7 @@ import { TripMap } from "@/components/trip/TripMap";
 import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
 import { getDayMarkers } from "@/lib/map";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
+import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
 import type { TripDraft } from "@/types";
 import styles from "./EditResult.module.css";
@@ -75,7 +76,7 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
     <main className="page">
       <header className="trip-header">
         <Link
-          href="/"
+          href={TRIP_REVIEW_PATH}
           className="back-link"
           aria-disabled={pending || undefined}
           onClick={(event) => pending && event.preventDefault()}

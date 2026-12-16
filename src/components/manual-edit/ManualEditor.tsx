@@ -14,6 +14,7 @@
 "use client";
 
 import Link from "next/link";
+import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
@@ -187,7 +188,7 @@ export function ManualEditor() {
     <main className="page">
       {loaded?.isSample && <p className="sample-note">샘플 데이터 · docs/examples/busan-trip.json</p>}
       <header className="trip-header">
-        <Link href="/" className="back-link" aria-disabled={pending || undefined} onClick={handleBack}>
+        <Link href={TRIP_REVIEW_PATH} className="back-link" aria-disabled={pending || undefined} onClick={handleBack}>
           ← 일정 확인
         </Link>
         <p className="step-label">S5 · 동선 직접 수정</p>
