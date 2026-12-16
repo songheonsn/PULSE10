@@ -14,6 +14,8 @@ interface PlaceSearchProps {
   /** 이 여행에 이미 담긴 장소인지 */
   isAdded: (place: Place) => boolean;
   onAdd: (place: Place) => void;
+  /** 담기를 잠시 막는다(예: S2에서 동선을 만드는 중). 검색은 계속할 수 있다. */
+  disabled?: boolean;
 }
 
 type SearchState =
@@ -22,7 +24,7 @@ type SearchState =
   | { status: "done"; query: string; results: Place[] }
   | { status: "error"; query: string };
 
-export function PlaceSearch({ city, isAdded, onAdd }: PlaceSearchProps) {
+export function PlaceSearch({ city, isAdded, onAdd, disabled = false }: PlaceSearchProps) {
   const ids = useId();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<SearchState>({ status: "idle" });
@@ -90,7 +92,7 @@ export function PlaceSearch({ city, isAdded, onAdd }: PlaceSearchProps) {
                 <button
                   type="button"
                   className="add-button"
-                  disabled={added}
+                  disabled={added || disabled}
                   aria-label={added ? `${place.name} 담김` : `${place.name} 담기`}
                   onClick={() => onAdd(place)}
                 >

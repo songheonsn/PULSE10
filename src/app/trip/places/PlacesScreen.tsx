@@ -43,8 +43,8 @@ export default function PlacesScreen() {
         {trip.city_name} · {formatDateShort(trip.start_date)} – {formatDateShort(trip.end_date)} ·{" "}
         {formatTripLength(dayCount)} · {trip.party_size}명
       </p>
+      {/* '← 여행 정보 다시 입력'은 동선을 만드는 중 막을 수 있도록 PlacePicker가 그린다. */}
       <PlacePicker key={trip.id} initialDraft={draft} />
-      <Link href="/trip/new">← 여행 정보 다시 입력</Link>
     </>
   );
 }

@@ -25,6 +25,8 @@
 | `src/types/` | 공통 타입. `schema.ts`는 [데이터 스키마](docs/schema.md), `contracts.ts`는 [연동 규격](docs/contracts.md)과 필드가 같습니다. `import type { TripDraft } from "@/types"`로 불러옵니다. |
 | `src/lib/sample.ts` | 부산 샘플을 공통 타입으로 불러오는 `busanSample` |
 | `src/lib/trip.ts` | 일차별 묶기, 날짜·시각 표시 같은 화면 공통 계산 |
+| `src/lib/itinerary/` | F-05 자동 동선 계산(`plan-itinerary.ts`), F-06 장소 수 판단 연결 지점(`place-count.ts`). 화면·F-14는 `@/lib/rebuild/generate-itinerary`의 `generateItinerary`를 부른다. |
+| `src/lib/routing/travel-leg.ts` | F-05·F-13·F-14 공통 `getTravelLeg`. 지금은 개발용 어림값 제공자이며 `ACTIVE_PROVIDER`만 바꿔 실제 이동 서비스로 교체한다. 개발 서버에서 `sessionStorage.setItem("pulse10:dev:routing-fail", "1")`로 이동 조회 실패를 재현할 수 있다. |
 
 ## 문서
 

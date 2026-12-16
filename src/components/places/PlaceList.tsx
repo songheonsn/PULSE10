@@ -11,9 +11,11 @@ interface PlaceListProps {
   onRemove: (tripPlaceId: Uuid) => void;
   /** 핀 켜기·끄기. 넘기지 않으면 핀 버튼을 숨긴다. */
   onTogglePin?: (tripPlaceId: Uuid, pinned: boolean) => void;
+  /** 삭제·핀 변경을 잠시 막는다(예: S2에서 동선을 만드는 중). */
+  disabled?: boolean;
 }
 
-export function PlaceList({ items, onRemove, onTogglePin }: PlaceListProps) {
+export function PlaceList({ items, onRemove, onTogglePin, disabled = false }: PlaceListProps) {
   const pinCount = items.filter(({ tripPlace }) => tripPlace.is_pinned).length;
   return (
     <section aria-labelledby="listed-places-title">
@@ -49,6 +51,7 @@ export function PlaceList({ items, onRemove, onTogglePin }: PlaceListProps) {
                   className={`pin-toggle${tripPlace.is_pinned ? " is-on" : ""}`}
                   aria-pressed={tripPlace.is_pinned}
                   aria-label={`${place.name} 핀 ${tripPlace.is_pinned ? "끄기" : "켜기"}`}
+                  disabled={disabled}
                   onClick={() => onTogglePin(tripPlace.id, !tripPlace.is_pinned)}
                 >
                   {tripPlace.is_pinned ? "핀 해제" : "핀"}
@@ -58,6 +61,7 @@ export function PlaceList({ items, onRemove, onTogglePin }: PlaceListProps) {
                 type="button"
                 className="remove-button"
                 aria-label={`${place.name} 삭제`}
+                disabled={disabled}
                 onClick={() => onRemove(tripPlace.id)}
               >
                 삭제
