@@ -831,6 +831,23 @@ section h2 {
   background: var(--pin);
 }
 
+/* ---- S2 동선 생성 (F-05) ---- */
+.remove-button:disabled,
+.pin-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.generate-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.bottom-bar-error p {
+  margin: 0;
+}
+
 /* ---- S2 담은 장소 지도 (F-03) ---- */
 .place-map-header,
 .map-dialog-header {
@@ -882,21 +899,4 @@ section h2 {
 /* 세로 화면에서도 지도가 대화상자 높이 안에 들어오게 한다. */
 .map-dialog .trip-map svg {
   max-height: calc(100dvh - 140px);
-}
-
-/* ---- S2 동선 생성 (F-05) ---- */
-.remove-button:disabled,
-.pin-toggle:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.generate-hint {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.bottom-bar-error p {
-  margin: 0;
 }
