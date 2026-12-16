@@ -1,27 +1,99 @@
 "use client";
 
 /**
- * S2 장소 검색·담기·삭제 (F-02), 담은 장소 지도 (F-03), 장소별 핀 켜기·끄기 (F-04).
+ * S2 장소 검색·담기·삭제 (F-02), 담은 장소 지도 (F-03), 장소별 핀 켜기·끄기 (F-04), 동선 생성 (F-05).
  * 목록과 지도는 같은 초안 상태에서 함께 만들어 담기·삭제·핀 변경 때 한 번에 갱신된다.
  * 편집한 초안은 바뀔 때마다 sessionStorage에 다시 써서 새로고침·다음 화면에서도 이어진다.
+ *
+ * '동선 만들기'는 generateItinerary(F-05 계산 + F-04 핀 포함 확인)를 부른다.
+ * - 담은 장소가 없으면 누를 수 없다. 계산 중에는 다시 누르거나 담기·삭제·핀 변경을 할 수 없다.
+ * - 성공하면 결과 초안을 초안 저장소에 쓰고 S3(/)로 간다. S3는 저장소의 이 초안을 보여준다.
+ * - 실패하면 담은 목록과 핀을 그대로 두고 오류와 다시 시도 방법을 보여준다.
  */
-import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { PlaceList } from "@/components/places/PlaceList";
 import { PlaceMap } from "@/components/places/PlaceMap";
 import { PlaceSearch } from "@/components/places/PlaceSearch";
 import { saveCurrentDraft } from "@/lib/draft-store";
+import { ROUTING_UNAVAILABLE_MESSAGE } from "@/lib/itinerary/auto-itinerary";
 import { getListedMarkers } from "@/lib/map";
+import { generateItinerary } from "@/lib/rebuild/generate-itinerary";
+import { isDevelopmentTravelProvider } from "@/lib/routing/travel-leg";
 import { getListedPlaces } from "@/lib/trip";
 import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
-import type { Place, TripDraft, Uuid } from "@/types";
+import type { Place, ScheduleErrorCode, ScheduleResult, TripDraft, Uuid } from "@/types";
+
+/** S3 일정 확인 */
+const REVIEW_PATH = "/";
+
+type GenerateState =
+  | { status: "idle" }
+  | { status: "pending" }
+  /** 성공해서 S3로 이동하는 중 */
+  | { status: "leaving" }
+  | { status: "error"; code: ScheduleErrorCode; message: string };
+
+const ERROR_TITLE: Partial<Record<ScheduleErrorCode, string>> = {
+  NO_FEASIBLE_ROUTE: "조건에 맞는 동선을 만들지 못했습니다.",
+  ROUTING_UNAVAILABLE: "이동 정보를 불러오지 못했습니다.",
+};
+
+const ERROR_ACTION: Partial<Record<ScheduleErrorCode, string>> = {
+  NO_FEASIBLE_ROUTE: "핀을 줄이거나 장소를 바꾼 뒤 다시 만들어 주세요.",
+  ROUTING_UNAVAILABLE: "잠시 후 '다시 시도'를 눌러 주세요.",
+};
 
 export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft }) {
   const [draft, setDraft] = useState(initialDraft);
+  const [generate, setGenerate] = useState<GenerateState>({ status: "idle" });
+  const router = useRouter();
+  // 상태 갱신 전에 연달아 눌러도 한 번만 요청한다.
+  const inFlight = useRef(false);
+  // 계산 중 화면을 떠나면 늦게 온 결과로 저장·이동하지 않는다.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const busy = generate.status === "pending" || generate.status === "leaving";
+  const listed = getListedPlaces(draft);
 
   function update(next: TripDraft) {
-    if (next === draft) return; // 중복 담기·없는 장소 삭제는 변경 없음
+    if (busy || next === draft) return; // 계산 중 편집 금지, 중복 담기·없는 장소 삭제는 변경 없음
     setDraft(next);
     saveCurrentDraft(next);
+    // 목록이 바뀌면 이전 실패 안내는 더 이상 맞지 않는다.
+    if (generate.status === "error") setGenerate({ status: "idle" });
+  }
+
+  async function handleGenerate() {
+    if (inFlight.current || busy || draft.trip_places.length === 0) return;
+    inFlight.current = true;
+    setGenerate({ status: "pending" });
+
+    let result: ScheduleResult;
+    try {
+      result = await generateItinerary(draft);
+    } catch {
+      result = { ok: false, code: "ROUTING_UNAVAILABLE", message: ROUTING_UNAVAILABLE_MESSAGE };
+    }
+    if (!mounted.current) return;
+
+    if (result.ok) {
+      // 실제 결과 초안을 화면 사이 초안 저장소에 두고 S3에서 연다. 이동하는 동안에도 버튼과 편집을 막아 둔다.
+      saveCurrentDraft(result.draft);
+      setGenerate({ status: "leaving" });
+      router.push(REVIEW_PATH);
+      return;
+    }
+    // 실패: 담은 목록·핀(draft)은 그대로 둔다.
+    inFlight.current = false;
+    setGenerate({ status: "error", code: result.code, message: result.message });
   }
 
   const { trip } = draft;
@@ -33,13 +105,57 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
         city={city}
         isAdded={(place: Place) => findTripPlaceFor(draft, place) !== undefined}
         onAdd={(place: Place) => update(addPlace(draft, place))}
+        disabled={busy}
       />
       <PlaceMap markers={getListedMarkers(draft)} center={{ lat: trip.city_lat, lng: trip.city_lng }} />
       <PlaceList
-        items={getListedPlaces(draft)}
+        items={listed}
         onRemove={(tripPlaceId: Uuid) => update(removePlace(draft, tripPlaceId))}
         onTogglePin={(tripPlaceId: Uuid, pinned: boolean) => update(setPlacePinned(draft, tripPlaceId, pinned))}
+        disabled={busy}
       />
+      <Link
+        href="/trip/new"
+        aria-disabled={busy || undefined}
+        onClick={(event) => busy && event.preventDefault()}
+      >
+        ← 여행 정보 다시 입력
+      </Link>
+
+      <section className="bottom-bar" aria-label="동선 만들기" aria-live="polite">
+        {generate.status === "error" && (
+          <div className="bottom-bar-error" role="alert">
+            <p>
+              <strong>{ERROR_TITLE[generate.code] ?? "동선을 만들지 못했습니다."}</strong> ({generate.code})
+            </p>
+            <p>{generate.message}</p>
+            <p>담은 장소와 핀은 그대로 두었습니다. {ERROR_ACTION[generate.code] ?? "다시 시도해 주세요."}</p>
+          </div>
+        )}
+        {listed.length === 0 ? (
+          <p className="generate-hint">장소를 하나 이상 담으면 동선을 만들 수 있어요.</p>
+        ) : (
+          <p className="generate-hint">
+            매일 {trip.day_start_time}~{trip.day_end_time} 안에서 운영시간을 지켜 순서와 시간을 정해요. 핀 장소는 꼭 포함돼요.
+            {isDevelopmentTravelProvider && " 이동시간은 개발용 어림값입니다."}
+          </p>
+        )}
+        <button
+          type="button"
+          className="bottom-bar-button"
+          disabled={listed.length === 0 || busy}
+          aria-busy={busy || undefined}
+          onClick={handleGenerate}
+        >
+          {generate.status === "pending"
+            ? "동선을 만드는 중…"
+            : generate.status === "leaving"
+              ? "일정 화면으로 이동하는 중…"
+              : generate.status === "error"
+                ? "다시 시도"
+                : `동선 만들기 (${listed.length}곳)`}
+        </button>
+      </section>
     </>
   );
 }

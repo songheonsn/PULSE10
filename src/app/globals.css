@@ -883,3 +883,20 @@ section h2 {
 .map-dialog .trip-map svg {
   max-height: calc(100dvh - 140px);
 }
+
+/* ---- S2 동선 생성 (F-05) ---- */
+.remove-button:disabled,
+.pin-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.generate-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.bottom-bar-error p {
+  margin: 0;
+}
