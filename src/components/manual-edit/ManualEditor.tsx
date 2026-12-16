@@ -9,12 +9,11 @@
  *
  * '수정 완료'는 현재 초안을 초안 저장소에 쓰고 S6(/trip/result?from=manual)으로 간다.
  * '← 일정 확인'은 S3(/)로 돌아간다. '수정 완료' 전의 변경은 저장소에 쓰지 않으므로, 바꾼 것이 있으면
- * 버리고 갈지 확인한다(S4와 같은 방식). 계산 중에는 누를 수 없다.
+ * 버리고 갈지 확인한다(S4와 같은 방식). 바꿨다가 원래대로 되돌렸으면 묻지 않는다. 계산 중에는 누를 수 없다.
  */
 "use client";
 
 import Link from "next/link";
-import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
@@ -22,6 +21,7 @@ import { DRAFT_KEY, parseDraft, saveCurrentDraft } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
 import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
 import { busanSample } from "@/lib/sample";
+import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength, groupByDay } from "@/lib/trip";
 import type { LocalTime, ManualEdit, TripDraft, Uuid } from "@/types";
 import { EditableDay, type EdgeBounds } from "./EditableDay";
@@ -42,9 +42,27 @@ function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
   return { draft: busanSample.generatedDraft, isSample: true };
 }
 
+/**
+ * 두 초안의 일정(itinerary_items)이 장소마다 같은 날짜·순서·도착 시각인지.
+ * S5에서 바꿀 수 있는 것은 이 세 값뿐이므로, 바꿨다가 되돌린 경우는 변경이 없는 것으로 본다.
+ */
+function sameSchedule(a: TripDraft, b: TripDraft): boolean {
+  if (a.itinerary_items.length !== b.itinerary_items.length) return false;
+  const before = new Map(b.itinerary_items.map((item) => [item.trip_place_id, item]));
+  return a.itinerary_items.every((item) => {
+    const other = before.get(item.trip_place_id);
+    return (
+      other !== undefined &&
+      other.day_no === item.day_no &&
+      other.seq === item.seq &&
+      other.arrive_time === item.arrive_time
+    );
+  });
+}
+
 export function ManualEditor() {
   const [loaded, setLoaded] = useState<{ draft: TripDraft; isSample: boolean } | null>(null);
-  // 이 화면에 들어올 때의 초안. 수정에 성공할 때마다 새 초안이 되므로, 이와 다르면 '수정 완료' 전의 변경이 있다.
+  // 이 화면에 들어올 때의 초안. 현재 초안과 날짜·순서·시각이 다르면 '수정 완료' 전의 변경이 있다.
   const [openedDraft, setOpenedDraft] = useState<TripDraft | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
@@ -160,7 +178,7 @@ export function ManualEditor() {
       event.preventDefault();
       return;
     }
-    const edited = draft !== null && draft !== openedDraft;
+    const edited = draft !== null && openedDraft !== null && !sameSchedule(draft, openedDraft);
     if (
       edited &&
       !window.confirm("'수정 완료'를 누르지 않은 변경은 일정에 반영되지 않습니다. 변경을 버리고 일정 확인으로 돌아갈까요?")
