@@ -21,7 +21,7 @@ import { TripMap } from "./TripMap";
 
 interface TripReviewProps {
   draft: TripDraft;
-  /** S4 장소 추가·삭제 주소. 배너의 '장소 더 담기'와 장소 편집 버튼이 이 주소로 간다. */
+  /** S4 장소 추가·삭제 주소. 배너의 '장소 더 담기'·'장소 빼기'와 장소 편집 버튼이 이 주소로 간다. */
   editPlacesHref: string;
   /** S5 순서·시간 수정 주소 */
   editOrderHref: string;
@@ -77,8 +77,9 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
       {trip.place_count_status !== "ok" && trip.place_count_message && (
         <div className="banner" role="status">
           <p>{trip.place_count_message}</p>
+          {/* 장소가 적으면 더 담기, 많으면 빼기로 안내한다. 둘 다 S4 장소 추가·삭제로 간다. */}
           <Link href={editPlacesHref} className="banner-link">
-            장소 더 담기
+            {trip.place_count_status === "too_many" ? "장소 빼기" : "장소 더 담기"}
           </Link>
         </div>
       )}

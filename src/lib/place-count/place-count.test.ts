@@ -23,7 +23,7 @@ import { parseAssessmentOutput, parseSummary } from "./validate";
 const NOW = new Date("2026-12-11T00:00:00Z");
 const NONE: PlaceCountAssessment = { status: "ok", message: null };
 const FEW_MSG = "여행 기간에 비해 일정에 여유가 많아요. 가고 싶은 곳을 더 담아 보셔도 좋아요.";
-const MANY_MSG = "담은 장소가 여행 기간에 비해 많은 편이라 일부는 일정에 넣지 못했어요.";
+const MANY_MSG = "담은 장소가 여행 기간에 비해 많은 편이에요. 몇 곳을 빼 보시면 일정이 여유로워져요.";
 
 /** 계산(F-05) + 핀 확인(F-04)까지 거친 초안. 판단은 하지 않는다. */
 async function routed(draft: TripDraft): Promise<TripDraft> {
