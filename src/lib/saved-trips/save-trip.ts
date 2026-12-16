@@ -6,6 +6,7 @@
  * 성공하면 saved_at·updated_at이 갱신된 초안을 돌려준다. 호출한 화면은 이 초안으로 편집을 이어 간다.
  */
 import type { ScheduleResult, TripDraft } from "@/types";
+import { toIsoTimestamp } from "@/lib/trip-draft";
 import { savedTripStore, type SavedTripStore } from "./store";
 
 const SAVE_FAILED_MESSAGE = "일정을 저장하지 못했어요. 다시 시도해 주세요.";
@@ -39,7 +40,8 @@ export async function saveTrip(
 ): Promise<ScheduleResult> {
   if (findSaveProblem(draft)) return { ok: false, code: "SAVE_FAILED", message: SAVE_FAILED_MESSAGE };
 
-  const savedAt = now.toISOString();
+  // 다른 시각 값과 같이 초 단위(…:00Z)로 맞춘다.
+  const savedAt = toIsoTimestamp(now);
   // 저장본은 현재 사용자 소유로 확정한다(목록·조회도 이 사용자 범위로만 한다).
   const saved: TripDraft = structuredClone({
     ...draft,
