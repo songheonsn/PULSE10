@@ -17,6 +17,7 @@ import { getDayMarkers } from "@/lib/map";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
 import { DayTabs, dayPanelId, dayTabId } from "./DayTabs";
 import { DayTimeline } from "./DayTimeline";
+import { PlaceCountBanner } from "./PlaceCountBanner";
 import { TripMap } from "./TripMap";
 
 interface TripReviewProps {
@@ -74,15 +75,7 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
       </header>
 
       {/* F-06 배너: 상태·문구는 F-01~F-06이 계산하고, 표시와 S4 연결은 S3가 맡는다. */}
-      {trip.place_count_status !== "ok" && trip.place_count_message && (
-        <div className="banner" role="status">
-          <p>{trip.place_count_message}</p>
-          {/* 장소가 적으면 더 담기, 많으면 빼기로 안내한다. 둘 다 S4 장소 추가·삭제로 간다. */}
-          <Link href={editPlacesHref} className="banner-link">
-            {trip.place_count_status === "too_many" ? "장소 빼기" : "장소 더 담기"}
-          </Link>
-        </div>
-      )}
+      <PlaceCountBanner trip={trip} editPlacesHref={editPlacesHref} />
 
       {unscheduled.length > 0 && (
         <p className="empty" role="status">

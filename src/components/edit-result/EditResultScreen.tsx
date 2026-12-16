@@ -3,7 +3,8 @@
  *
  * S4 '동선 다시 짜기'(F-14) 또는 S5 '수정 완료'(F-12·F-13)가 성공 결과를 초안 저장소에 쓰고 이 화면으로 온다.
  * 날짜 탭·타임라인은 S3(F-07)의 DayTabs·DayTimeline을 그대로 쓰고, 수동 수정 항목에는 '다시 계산됨'을 켠다.
- * 자동 재구성 결과면 핀 유지 안내를 보여준다. '다시 수정'은 들어온 편집 화면으로 돌아간다.
+ * 자동 재구성 결과면 핀 유지 안내와, 재구성 때 새로 판단한 장소 수 배너(F-06, S3와 같은 배너)를 보여준다.
+ * '다시 수정'은 들어온 편집 화면으로 돌아간다.
  *
  * '저장'은 S3과 같은 저장 동작(useSaveTrip → saveTrip, F-16)을 쓰고 성공하면 S7로 간다.
  * 선택한 날짜의 수정된 동선은 S3(F-08)과 같은 TripMap으로 번호 마커와 연결선을 그린다(F-15).
@@ -16,6 +17,7 @@ import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
+import { PlaceCountBanner } from "@/components/trip/PlaceCountBanner";
 import { TripMap } from "@/components/trip/TripMap";
 import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
 import { getDayMarkers } from "@/lib/map";
@@ -95,6 +97,9 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
             : "담은 장소로 동선을 다시 짰어요."}
         </p>
       )}
+
+      {/* F-06: 동선 다시 짜기(F-14) 직후 새 장소 수 판단을 바로 보여준다. 직접 수정(S5)은 장소 수가 바뀌지 않아 S3에서 본 배너와 같다. */}
+      {source === "rebuild" && <PlaceCountBanner trip={trip} editPlacesHref={EDIT_RETURN_PATH.rebuild} />}
 
       {unscheduled.length > 0 && (
         <p className="empty" role="status">
