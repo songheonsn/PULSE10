@@ -883,3 +883,9 @@ section h2 {
 .map-dialog .trip-map svg {
   max-height: calc(100dvh - 140px);
 }
+
+/* ---- S4 핀 켜기·끄기 (F-10): S2 .pin-toggle(F-04)을 그대로 쓰고, 다시 짜는 중 잠금만 더한다 ---- */
+.place-list .pin-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
