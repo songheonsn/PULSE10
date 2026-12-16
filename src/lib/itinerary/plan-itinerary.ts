@@ -1,0 +1,592 @@
+/**
+ * F-05 자동 동선 계산. 담은 장소를 날짜별로 배분하고 방문 순서·도착 시각·체류시간과
+ * 구간별 교통수단·이동시간을 계산한다. 최초 생성(S2)과 재구성(F-14)이 같은 계산을 쓴다.
+ *
+ * 지키는 규칙 (docs/contracts.md "자동 생성과 수동 편집")
+ * - 담은 장소만 쓴다. 핀 장소는 모두 포함한다(날짜·순서·시각은 자유롭게 정한다). 핀이 아닌 장소는 빠질 수 있다.
+ * - 매일 day_start_time~day_end_time(11:00~17:00) 안에서 이동과 체류를 끝낸다. 전날 구간은 다음 날로 이어지지 않는다.
+ * - 알려진 운영시간 안에서 머물고, 알려진 휴무일([])에는 배치하지 않는다. 문을 열기 전이면 여는 시각까지 기다린다.
+ *   운영시간 정보가 없는 요일·장소는 배치를 막지 않는다.
+ *
+ * 알고리즘 (시간 제약이 있는 다중 경로 오리엔티어링 문제를 휴리스틱으로 푼다. 난수를 쓰지 않아 같은 입력이면 같은 결과)
+ * 1. 장소별 체류 분(분류 기본값, 운영시간이 짧으면 줄임)과 배치 가능한 날짜를 구한다. 갈 수 있는 날이 없는 핀은 즉시 실패.
+ * 2. 장소 사이 이동 분 행렬을 getTravelLeg로 만든다.
+ * 3. 핀 배치: 서로 먼 핀부터 빈 날에 하나씩 씨앗으로 놓고(k-center), 남은 핀은 regret 삽입으로 넣는다.
+ *    실패하면 제약이 큰 핀부터 최소 비용 삽입으로 다시 시도한다. 그래도 남는 핀이 있으면 NO_FEASIBLE_ROUTE.
+ * 4. 나머지 장소를 regret 삽입으로 넣는다(갈 수 있는 날이 적은 장소를 먼저, 동선이 가장 적게 늘어나는 날·위치에).
+ *    빈 날에 기존 배치와 먼 장소를 씨앗으로 먼저 놓는 배치와 씨앗 없는 배치를 함께 만들어 5단계 후 더 나은 쪽을 고른다.
+ * 5. 개선: 날짜 안 순서 바꾸기(or-opt·2-opt), 날짜 사이 옮기기·맞바꾸기로 이동·대기 시간을 줄이고,
+ *    줄어든 시간에 빠진 장소를 다시 넣는다. 핀이 아닌 장소 하나를 빼서 빠진 장소 둘 이상을 넣을 수 있으면 바꾼다.
+ * 6. 확정: 날짜별로 실제 출발 시각을 넣어 getTravelLeg를 다시 부르고 도착 시각을 계산한다.
+ *    (실제 제공자는 출발 시각에 따라 값이 달라질 수 있다) 맞지 않게 된 핀이 아닌 장소는 뺀다.
+ *
+ * 비용 = 이동 분 + 대기 분 × 0.3. 장소 수를 늘리는 것이 먼저이고, 같은 장소 수에서 비용을 줄인다.
+ */
+import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
+import { earliestFittingArrive, toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
+import { createUuid, toIsoTimestamp } from "@/lib/trip-draft";
+import { assertTravelLeg, TravelLegError, type GetTravelLeg } from "@/lib/routing/travel-leg";
+import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, TripPlace } from "@/types";
+
+const RETRY_HINT = "핀이나 장소를 바꾼 뒤 다시 시도해 주세요.";
+const WAIT_WEIGHT = 0.3;
+const EPS = 1e-6;
+/** 운영시간이 짧아 기본 체류를 다 못 채울 때 줄일 수 있는 최소 체류 분 */
+export const MIN_STAY_MINUTES = 30;
+/** 개선 단계 반복 상한. 장소가 많아도 계산이 길어지지 않게 한다. */
+const MAX_IMPROVE_ROUNDS = 6;
+
+/** 분류별 기본 체류 분. 지도 API에 체류 정보가 없어 분류 이름의 키워드로 정한다. */
+const STAY_RULES: { pattern: RegExp; minutes: number }[] = [
+  { pattern: /카페|디저트|베이커리/, minutes: 60 },
+  { pattern: /시장|쇼핑|거리|상점/, minutes: 60 },
+  { pattern: /식당|음식|맛집|레스토랑/, minutes: 60 },
+  { pattern: /미술관|박물관|전시|갤러리|테마파크|놀이/, minutes: 90 },
+  { pattern: /관광|명소|해수욕|해변|공원|마을|사찰|궁/, minutes: 90 },
+];
+const DEFAULT_STAY_MINUTES = 75;
+
+export function defaultStayMinutes(category: string): number {
+  return STAY_RULES.find((rule) => rule.pattern.test(category))?.minutes ?? DEFAULT_STAY_MINUTES;
+}
+
+export interface PlanItineraryOptions {
+  /** 구간 이동 조회 (화면 연동에서는 공통 getTravelLeg) */
+  travelLeg: GetTravelLeg;
+  /** 계산 시각(last_routed_at). 생략하면 현재 시각 */
+  now?: Date;
+}
+
+/** 배치 후보 장소 */
+interface Node {
+  tripPlace: TripPlace;
+  place: Place;
+  pinned: boolean;
+  stay: number;
+  /** 배치할 수 있는 날짜 (0부터 시작하는 일차 인덱스) */
+  days: number[];
+}
+
+interface DaySim {
+  arrives: number[];
+  travel: number;
+  wait: number;
+}
+
+class PlanningError extends Error {}
+
+const describe = (nodes: Node[]) => {
+  const names = nodes.slice(0, 3).map((n) => `'${n.place.name}'`).join(", ");
+  return nodes.length > 3 ? `${names} 외 ${nodes.length - 3}곳` : names;
+};
+
+/** 그날 하루 범위와 운영시간이 겹치는 가장 긴 연속 시간(분) */
+function longestOpenWindow(trip: Trip, place: Place, dayNo: number): number {
+  const dayStart = toMinutes(trip.day_start_time);
+  const dayEnd = toMinutes(trip.day_end_time);
+  const ranges = place.opening_hours?.[weekdayOfDay(trip, dayNo)];
+  if (ranges === undefined) return dayEnd - dayStart;
+  return ranges.reduce(
+    (max, r) => Math.max(max, Math.min(toMinutes(r.closes_at), dayEnd) - Math.max(toMinutes(r.opens_at), dayStart)),
+    0,
+  );
+}
+
+function buildNodes(draft: TripDraft, dayCount: number): Node[] {
+  const placeById = new Map(draft.places.map((p) => [p.id, p]));
+  return [...draft.trip_places]
+    .sort((a, b) => a.list_no - b.list_no)
+    .flatMap((tripPlace): Node[] => {
+      const place = placeById.get(tripPlace.place_id);
+      if (!place) return [];
+      const windows = Array.from({ length: dayCount }, (_, d) => longestOpenWindow(draft.trip, place, d + 1));
+      const stay = Math.min(defaultStayMinutes(place.category), Math.max(...windows));
+      const days = stay >= MIN_STAY_MINUTES ? windows.flatMap((w, d) => (w >= stay ? [d] : [])) : [];
+      return [{ tripPlace, place, pinned: tripPlace.is_pinned, stay, days }];
+    });
+}
+
+/** 이동 분 행렬. 실제 제공자 연동 시 행렬 API로 바꾸면 호출 수를 줄일 수 있다. */
+async function buildTravelMatrix(nodes: Node[], departure: string, travelLeg: GetTravelLeg): Promise<number[][]> {
+  const matrix = nodes.map(() => nodes.map(() => 0));
+  const jobs: Promise<void>[] = [];
+  nodes.forEach((from, i) =>
+    nodes.forEach((to, j) => {
+      if (i === j) return;
+      jobs.push(
+        fetchLeg(travelLeg, from.place, to.place, departure).then((leg) => {
+          matrix[i][j] = leg.travel_minutes;
+        }),
+      );
+    }),
+  );
+  await Promise.all(jobs);
+  return matrix;
+}
+
+async function fetchLeg(travelLeg: GetTravelLeg, from: Place, to: Place, departure: string): Promise<TravelLeg> {
+  try {
+    return assertTravelLeg(await travelLeg({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, departure));
+  } catch (error) {
+    throw error instanceof TravelLegError ? error : new TravelLegError("이동 정보를 불러오지 못했습니다.", { cause: error });
+  }
+}
+
+/** 날짜별 경로를 만들고 고치는 계산기. 경로는 노드 인덱스 배열이다. */
+class RoutePlanner {
+  readonly routes: number[][];
+  private readonly costs: number[];
+  private readonly dayStart: number;
+  private readonly trip: Trip;
+  private readonly nodes: Node[];
+  private readonly matrix: number[][];
+
+  constructor(trip: Trip, nodes: Node[], matrix: number[][], dayCount: number) {
+    this.trip = trip;
+    this.nodes = nodes;
+    this.matrix = matrix;
+    this.routes = Array.from({ length: dayCount }, () => []);
+    this.costs = Array.from({ length: dayCount }, () => 0);
+    this.dayStart = toMinutes(trip.day_start_time);
+  }
+
+  /** 행렬 이동 분으로 그날 경로의 시각을 계산한다. 하루 범위·운영시간을 못 지키면 null */
+  simulate(day: number, route: number[]): DaySim | null {
+    const arrives: number[] = [];
+    let travel = 0;
+    let wait = 0;
+    let leave = this.dayStart;
+    for (const [k, i] of route.entries()) {
+      const leg = k === 0 ? 0 : this.matrix[route[k - 1]][i];
+      const earliest = k === 0 ? this.dayStart : leave + leg;
+      const node = this.nodes[i];
+      const arrive = earliestFittingArrive(this.trip, node.place, day + 1, earliest, node.stay);
+      if (arrive === null) return null;
+      travel += leg;
+      wait += arrive - earliest;
+      arrives.push(arrive);
+      leave = arrive + node.stay;
+    }
+    return { arrives, travel, wait };
+  }
+
+  cost(day: number, route: number[]): number {
+    if (route.length === 0) return 0;
+    const sim = this.simulate(day, route);
+    return sim ? sim.travel + WAIT_WEIGHT * sim.wait : Infinity;
+  }
+
+  setRoute(day: number, route: number[]): void {
+    this.routes[day] = route;
+    this.costs[day] = this.cost(day, route);
+  }
+
+  clone(): RoutePlanner {
+    const copy = new RoutePlanner(this.trip, this.nodes, this.matrix, this.routes.length);
+    this.routes.forEach((route, day) => copy.setRoute(day, [...route]));
+    return copy;
+  }
+
+  /** 전체 비용(이동 + 대기 가중) */
+  totalCost(): number {
+    return this.costs.reduce((sum, c) => sum + c, 0);
+  }
+
+  placed(): Set<number> {
+    return new Set(this.routes.flat());
+  }
+
+  isEmpty(day: number): boolean {
+    return this.routes[day].length === 0;
+  }
+
+  /** 날짜별 가장 싼 삽입. 비용이 작은 순 */
+  insertions(i: number): { day: number; pos: number; delta: number }[] {
+    const options: { day: number; pos: number; delta: number }[] = [];
+    for (const day of this.nodes[i].days) {
+      const route = this.routes[day];
+      let best: { day: number; pos: number; delta: number } | null = null;
+      for (let pos = 0; pos <= route.length; pos++) {
+        const delta = this.cost(day, [...route.slice(0, pos), i, ...route.slice(pos)]) - this.costs[day];
+        if (delta < (best?.delta ?? Infinity)) best = { day, pos, delta };
+      }
+      if (best) options.push(best);
+    }
+    return options.sort((a, b) => a.delta - b.delta || a.day - b.day);
+  }
+
+  insertAt(i: number, day: number, pos: number): void {
+    const route = this.routes[day];
+    this.setRoute(day, [...route.slice(0, pos), i, ...route.slice(pos)]);
+  }
+
+  /** 두 장소 사이 거리(왕복 평균 이동 분) */
+  private gap(i: number, j: number): number {
+    return (this.matrix[i][j] + this.matrix[j][i]) / 2;
+  }
+
+  /**
+   * 빈 날마다 이미 놓인 장소와 가장 먼 후보를 하나씩 놓는다(k-center). 서로 먼 장소가 다른 날로 나뉜다.
+   * 놓을 날은 다른 후보가 덜 필요로 하는 빈 날을 고른다.
+   */
+  seedEmptyDays(candidates: number[]): void {
+    const pending = new Set(candidates.filter((i) => !this.placed().has(i)));
+    for (;;) {
+      const placed = [...this.placed()];
+      const options = [...pending].filter((i) => this.nodes[i].days.some((d) => this.isEmpty(d)));
+      if (options.length === 0) return;
+      const spread = (i: number) => (placed.length === 0 ? 0 : Math.min(...placed.map((p) => this.gap(i, p))));
+      const pick = options.reduce((best, i) => {
+        const a = this.nodes[i].days.length;
+        const b = this.nodes[best].days.length;
+        // 처음에는 갈 수 있는 날이 적은 장소, 그다음은 기존 배치에서 가장 먼 장소
+        if (placed.length === 0) return a < b ? i : best;
+        const diff = spread(i) - spread(best);
+        return diff > EPS || (Math.abs(diff) <= EPS && a < b) ? i : best;
+      });
+      const demand = (day: number) =>
+        [...pending]
+          .filter((i) => i !== pick && this.nodes[i].days.includes(day))
+          .reduce((sum, i) => sum + 1 / this.nodes[i].days.length, 0);
+      const day = this.nodes[pick].days
+        .filter((d) => this.isEmpty(d))
+        .reduce((best, d) => (demand(d) < demand(best) - EPS ? d : best));
+      pending.delete(pick);
+      if (this.cost(day, [pick]) < Infinity) this.insertAt(pick, day, 0);
+    }
+  }
+
+  /**
+   * regret 삽입: 가장 좋은 날과 두 번째 날의 비용 차이가 큰 장소(놓칠 위험이 큰 장소)부터 넣는다.
+   * 넣지 못한 장소를 돌려준다.
+   */
+  regretInsert(candidates: number[]): number[] {
+    const pending = new Set(candidates.filter((i) => !this.placed().has(i)));
+    for (;;) {
+      let choice: { i: number; day: number; pos: number; delta: number; regret: number } | null = null;
+      for (const i of pending) {
+        const [best, second] = this.insertions(i);
+        if (!best) continue;
+        const regret = second ? second.delta - best.delta : Infinity;
+        if (!choice) {
+          choice = { i, ...best, regret };
+          continue;
+        }
+        // 같은 regret이면 동선이 덜 늘어나는 장소, 그것도 같으면 짧게 머무는 장소(더 많이 넣기 위해)
+        const sameRegret = regret === choice.regret || Math.abs(regret - choice.regret) <= EPS;
+        const sameDelta = Math.abs(best.delta - choice.delta) <= EPS;
+        const better =
+          regret > choice.regret + EPS ||
+          (sameRegret &&
+            (best.delta < choice.delta - EPS || (sameDelta && this.nodes[i].stay < this.nodes[choice.i].stay)));
+        if (better) choice = { i, ...best, regret };
+      }
+      if (!choice) return [...pending];
+      this.insertAt(choice.i, choice.day, choice.pos);
+      pending.delete(choice.i);
+    }
+  }
+
+  /** 넣을 수 있는 장소를 비용이 가장 적게 느는 것부터 넣는다. 넣은 수를 돌려준다. */
+  cheapestInsert(candidates: number[]): number {
+    let count = 0;
+    const pending = new Set(candidates.filter((i) => !this.placed().has(i)));
+    for (;;) {
+      let choice: { i: number; day: number; pos: number; delta: number } | null = null;
+      for (const i of pending) {
+        const [best] = this.insertions(i);
+        if (best && (!choice || best.delta < choice.delta - EPS)) choice = { i, ...best };
+      }
+      if (!choice) return count;
+      this.insertAt(choice.i, choice.day, choice.pos);
+      pending.delete(choice.i);
+      count++;
+    }
+  }
+
+  /** 날짜 안에서 한 곳 옮기기(or-opt)와 구간 뒤집기(2-opt)로 비용을 줄인다. */
+  improveWithinDays(): boolean {
+    let changed = false;
+    this.routes.forEach((_, day) => {
+      for (let guard = 0; guard < 200; guard++) {
+        const route = this.routes[day];
+        const base = this.costs[day];
+        let next: number[] | null = null;
+        for (let a = 0; a < route.length && !next; a++) {
+          for (let b = 0; b < route.length && !next; b++) {
+            if (a === b) continue;
+            const moved = route.filter((_, k) => k !== a);
+            moved.splice(b, 0, route[a]);
+            if (this.cost(day, moved) < base - EPS) next = moved;
+          }
+        }
+        for (let a = 0; a < route.length - 1 && !next; a++) {
+          for (let b = a + 1; b < route.length && !next; b++) {
+            const reversed = [...route.slice(0, a), ...route.slice(a, b + 1).reverse(), ...route.slice(b + 1)];
+            if (this.cost(day, reversed) < base - EPS) next = reversed;
+          }
+        }
+        if (!next) break;
+        this.setRoute(day, next);
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  /** 날짜 사이 옮기기·맞바꾸기로 전체 비용을 줄인다. */
+  improveAcrossDays(): boolean {
+    let changed = false;
+    const dayCount = this.routes.length;
+    for (let from = 0; from < dayCount; from++) {
+      for (let k = 0; k < this.routes[from].length; k++) {
+        const i = this.routes[from][k];
+        const rest = this.routes[from].filter((_, x) => x !== k);
+        const restCost = this.cost(from, rest);
+        if (restCost === Infinity) continue;
+        for (const to of this.nodes[i].days) {
+          if (to === from) continue;
+          const target = this.routes[to];
+          for (let pos = 0; pos <= target.length; pos++) {
+            const moved = [...target.slice(0, pos), i, ...target.slice(pos)];
+            const after = restCost + this.cost(to, moved);
+            if (after < this.costs[from] + this.costs[to] - EPS) {
+              this.setRoute(from, rest);
+              this.setRoute(to, moved);
+              changed = true;
+              k = -1; // 바뀐 날을 처음부터 다시 본다
+              break;
+            }
+          }
+          if (k === -1) break;
+        }
+      }
+    }
+    for (let a = 0; a < dayCount; a++) {
+      for (let b = a + 1; b < dayCount; b++) {
+        for (let x = 0; x < this.routes[a].length; x++) {
+          for (let y = 0; y < this.routes[b].length; y++) {
+            const i = this.routes[a][x];
+            const j = this.routes[b][y];
+            if (!this.nodes[i].days.includes(b) || !this.nodes[j].days.includes(a)) continue;
+            const ra = this.routes[a].map((v, z) => (z === x ? j : v));
+            const rb = this.routes[b].map((v, z) => (z === y ? i : v));
+            if (this.cost(a, ra) + this.cost(b, rb) < this.costs[a] + this.costs[b] - EPS) {
+              this.setRoute(a, ra);
+              this.setRoute(b, rb);
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+    return changed;
+  }
+
+  /** 핀이 아닌 장소 하나를 빼고 빠진 장소를 둘 이상 넣을 수 있으면 바꾼다. 장소 수를 늘린다. */
+  exchangeForMore(unplaced: () => number[]): boolean {
+    let changed = false;
+    for (let day = 0; day < this.routes.length; day++) {
+      for (let k = 0; k < this.routes[day].length; k++) {
+        const removed = this.routes[day][k];
+        if (this.nodes[removed].pinned) continue;
+        const waiting = unplaced();
+        if (waiting.length < 2) return changed;
+        const snapshot = this.routes.map((r) => [...r]);
+        this.setRoute(day, this.routes[day].filter((_, x) => x !== k));
+        const gained = this.cheapestInsert(waiting);
+        if (gained >= 2) {
+          changed = true;
+          k = -1;
+          continue;
+        }
+        snapshot.forEach((route, d) => this.setRoute(d, route));
+      }
+    }
+    return changed;
+  }
+}
+
+/** 핀 장소를 먼저 배치한다. 모두 넣으면 planner, 못 넣으면 빠진 핀 */
+function placePins(trip: Trip, nodes: Node[], matrix: number[][], dayCount: number): RoutePlanner | Node[] {
+  const pins = nodes.flatMap((n, i) => (n.pinned ? [i] : []));
+
+  // 1차: 서로 먼 핀을 다른 날의 씨앗으로 두고 regret 삽입
+  const first = new RoutePlanner(trip, nodes, matrix, dayCount);
+  first.seedEmptyDays(pins);
+  const missedFirst = first.regretInsert(pins);
+  if (missedFirst.length === 0) return first;
+
+  // 2차: 씨앗 없이 갈 수 있는 날이 적고 오래 머무는 핀부터 최소 비용 위치에 넣는다
+  const second = new RoutePlanner(trip, nodes, matrix, dayCount);
+  const ordered = [...pins].sort((a, b) => nodes[a].days.length - nodes[b].days.length || nodes[b].stay - nodes[a].stay);
+  const missedSecond: number[] = [];
+  for (const i of ordered) {
+    const [best] = second.insertions(i);
+    if (best) second.insertAt(i, best.day, best.pos);
+    else missedSecond.push(i);
+  }
+  if (missedSecond.length === 0) return second;
+
+  const missed = missedSecond.length < missedFirst.length ? missedSecond : missedFirst;
+  return missed.map((i) => nodes[i]);
+}
+
+/** 개선 단계: 순서·날짜를 바꿔 비용을 줄이고, 줄어든 시간에 빠진 장소를 넣는다. */
+function improve(planner: RoutePlanner, others: number[]): void {
+  const unplaced = () => {
+    const placed = planner.placed();
+    return others.filter((i) => !placed.has(i));
+  };
+  for (let round = 0; round < MAX_IMPROVE_ROUNDS; round++) {
+    let changed = planner.improveWithinDays();
+    changed = planner.improveAcrossDays() || changed;
+    changed = planner.cheapestInsert(unplaced()) > 0 || changed;
+    changed = planner.exchangeForMore(unplaced) || changed;
+    if (!changed) break;
+  }
+}
+
+/** 확정: 실제 출발 시각으로 구간을 다시 조회해 그날 일정 항목을 만든다. 맞지 않는 핀이 아닌 장소는 뺀다. */
+async function finalizeDay(
+  draft: TripDraft,
+  nodes: Node[],
+  day: number,
+  initial: number[],
+  travelLeg: GetTravelLeg,
+): Promise<ItineraryItem[]> {
+  const { trip } = draft;
+  const dayNo = day + 1;
+  const date = getDateForDay(trip.start_date, dayNo);
+  let route = [...initial];
+
+  for (;;) {
+    const items: ItineraryItem[] = [];
+    let leave = toMinutes(trip.day_start_time);
+    let failedAt = -1;
+    for (const [k, i] of route.entries()) {
+      const node = nodes[i];
+      const leg =
+        k === 0
+          ? null
+          : await fetchLeg(travelLeg, nodes[route[k - 1]].place, node.place, `${date}T${addMinutes("00:00", leave)}`);
+      const earliest = leave + (leg?.travel_minutes ?? 0);
+      const arrive = earliestFittingArrive(trip, node.place, dayNo, earliest, node.stay);
+      if (arrive === null) {
+        failedAt = k;
+        break;
+      }
+      items.push({
+        id: createUuid(),
+        trip_id: trip.id,
+        trip_place_id: node.tripPlace.id,
+        day_no: dayNo,
+        seq: k + 1,
+        arrive_time: addMinutes("00:00", arrive),
+        stay_minutes: node.stay,
+        travel_mode: leg?.travel_mode ?? null,
+        travel_minutes: leg?.travel_minutes ?? null,
+        recalculated: false,
+      });
+      leave = arrive + node.stay;
+    }
+    if (failedAt === -1) return items;
+
+    // 맞지 않게 된 지점까지에서 핀이 아닌 장소를 하나 뺀다(실패 지점 우선, 없으면 그 앞에서 가장 오래 머무는 곳).
+    const candidates = route.slice(0, failedAt + 1).filter((i) => !nodes[i].pinned);
+    if (candidates.length === 0) {
+      throw new PlanningError(`핀 장소 ${describe([nodes[route[failedAt]]])}을(를) ${dayNo}일차 시간 안에 넣지 못했어요.`);
+    }
+    const drop = !nodes[route[failedAt]].pinned
+      ? route[failedAt]
+      : candidates.reduce((a, b) => (nodes[b].stay > nodes[a].stay ? b : a));
+    route = route.filter((i) => i !== drop);
+  }
+}
+
+/**
+ * 동선 계산 본체. 성공하면 itinerary_items 전체와 last_routed_at을 바꾼 초안을 돌려준다.
+ * 장소 수 상태(F-06)는 여기서 정하지 않고 ok/null로 초기화한다(이전 배너를 이어 붙이지 않는다).
+ * 이동 조회 실패는 TravelLegError를 그대로 던진다. 호출부가 ROUTING_UNAVAILABLE로 바꾼다.
+ */
+export async function planItinerary(draft: TripDraft, options: PlanItineraryOptions): Promise<ScheduleResult> {
+  const { trip } = draft;
+  const dayCount = getDayCount(trip.start_date, trip.end_date);
+  const noRoute = (message: string): ScheduleResult => ({ ok: false, code: "NO_FEASIBLE_ROUTE", message });
+
+  if (draft.trip_places.length === 0) {
+    return noRoute("담은 장소가 없어 동선을 짤 수 없어요. 장소를 담은 뒤 다시 시도해 주세요.");
+  }
+  if (!Number.isInteger(dayCount) || dayCount < 1) return noRoute("여행 날짜가 올바르지 않아요. 여행 정보를 확인해 주세요.");
+
+  const nodes = buildNodes(draft, dayCount);
+  if (nodes.length !== draft.trip_places.length) {
+    return noRoute(`담은 장소의 정보를 찾지 못했어요. ${RETRY_HINT}`);
+  }
+
+  const closedPins = nodes.filter((n) => n.pinned && n.days.length === 0);
+  if (closedPins.length > 0) {
+    return noRoute(
+      `핀 장소 ${describe(closedPins)}은(는) 여행 기간 동안 휴무이거나 11:00~17:00에 운영시간이 맞지 않아 넣을 수 없어요. ${RETRY_HINT}`,
+    );
+  }
+
+  const matrix = await buildTravelMatrix(
+    nodes,
+    `${trip.start_date}T${trip.day_start_time}`,
+    options.travelLeg,
+  );
+
+  const pinned = placePins(trip, nodes, matrix, dayCount);
+  if (Array.isArray(pinned)) {
+    return noRoute(
+      `핀 장소 ${pinned.length}곳(${describe(pinned)})을 하루 시간(${trip.day_start_time}~${trip.day_end_time})과 운영시간 안에 모두 넣을 수 없어요. ${RETRY_HINT}`,
+    );
+  }
+  const others = nodes.flatMap((n, i) => (!n.pinned && n.days.length > 0 ? [i] : []));
+  // 빈 날에 씨앗을 두고 시작하는 배치(날짜를 고르게 씀)와 씨앗 없이 regret 삽입만 하는 배치(가까운 곳을 모음)를
+  // 모두 만들어 개선한 뒤, 장소가 더 많고 비용이 더 적은 쪽을 쓴다.
+  const planner = [true, false]
+    .map((seed) => {
+      const candidate = pinned.clone();
+      if (seed) candidate.seedEmptyDays(others);
+      candidate.regretInsert(others);
+      improve(candidate, others);
+      return candidate;
+    })
+    .reduce((best, c) => {
+      const diff = c.placed().size - best.placed().size;
+      return diff > 0 || (diff === 0 && c.totalCost() < best.totalCost() - EPS) ? c : best;
+    });
+
+  let itinerary_items: ItineraryItem[];
+  try {
+    const perDay = await Promise.all(
+      planner.routes.map((route, day) => finalizeDay(draft, nodes, day, route, options.travelLeg)),
+    );
+    itinerary_items = perDay.flat();
+  } catch (error) {
+    if (error instanceof PlanningError) return noRoute(`${error.message} ${RETRY_HINT}`);
+    throw error;
+  }
+
+  if (itinerary_items.length === 0) {
+    return noRoute(`여행 기간의 휴무일·운영시간 때문에 일정에 넣을 수 있는 장소가 없어요. ${RETRY_HINT}`);
+  }
+
+  const now = toIsoTimestamp(options.now ?? new Date());
+  return {
+    ok: true,
+    draft: {
+      ...draft,
+      trip: {
+        ...trip,
+        place_count_status: "ok",
+        place_count_message: null,
+        last_routed_at: now,
+        updated_at: now,
+      },
+      itinerary_items,
+    },
+  };
+}
