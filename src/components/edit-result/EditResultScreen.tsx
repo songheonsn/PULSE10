@@ -6,7 +6,8 @@
  * 자동 재구성 결과면 핀 유지 안내를 보여준다. '다시 수정'은 들어온 편집 화면으로 돌아간다.
  *
  * '저장'은 S3과 같은 저장 동작(useSaveTrip → saveTrip, F-16)을 쓰고 성공하면 S7로 간다.
- * 선택한 날짜의 지도(F-15)는 다음 단계에서 붙인다.
+ * 선택한 날짜의 수정된 동선은 S3(F-08)과 같은 TripMap으로 번호 마커와 연결선을 그린다(F-15).
+ * 날짜 탭 하나(selectedDayNo)로 지도와 타임라인을 함께 바꾼다.
  */
 "use client";
 
@@ -15,7 +16,9 @@ import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
+import { TripMap } from "@/components/trip/TripMap";
 import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
+import { getDayMarkers } from "@/lib/map";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
 import type { TripDraft } from "@/types";
@@ -109,6 +112,15 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
             aria-labelledby={dayTabId(idPrefix, selectedDay.day_no)}
             className="day"
           >
+            {/* 빈 날은 지도를 그리지 않는다. 같은 안내를 DayTimeline이 보여 주므로 두 번 나오지 않게 한다(S3와 같은 방식). */}
+            {selectedDay.entries.length > 0 && (
+              <TripMap
+                markers={getDayMarkers(selectedDay)}
+                center={{ lat: trip.city_lat, lng: trip.city_lng }}
+                showRoute
+                label={`${selectedDay.day_no}일차 수정된 방문 순서 지도`}
+              />
+            )}
             <DayTimeline day={selectedDay} showRecalculated />
           </div>
         </section>
