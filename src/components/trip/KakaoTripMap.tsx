@@ -160,7 +160,7 @@ export function KakaoTripMap({
   }
 
   return (
-    <figure className="trip-map kakao-map">
+    <figure className="kakao-map">
       <figcaption className="visually-hidden">
         {stableMarkers.length > 0 ? `${label}: ${routeText}` : `${label}: ${emptyMessage}`}
       </figcaption>

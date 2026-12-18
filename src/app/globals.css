@@ -316,9 +316,11 @@ section h2 {
   text-align: right;
 }
 
-/* 카카오 지도 위 번호 마커 (S6 F-15). 크기는 좌표 배치도(360×220)와 같은 비율 */
+/* 카카오 지도 위 번호 마커 (S6 F-15). 크기는 좌표 배치도(360×220)와 같은 비율.
+   .trip-map svg 규칙이 SDK 내부 SVG(연결선)에 걸리지 않도록 .trip-map 클래스는 쓰지 않는다. */
 .kakao-map {
   position: relative;
+  margin: 0 0 14px;
 }
 
 .kakao-map-canvas {
