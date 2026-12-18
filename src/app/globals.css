@@ -316,6 +316,83 @@ section h2 {
   text-align: right;
 }
 
+/* 카카오 지도 위 번호 마커 (S6 F-15). 크기는 좌표 배치도(360×220)와 같은 비율.
+   .trip-map svg 규칙이 SDK 내부 SVG(연결선)에 걸리지 않도록 .trip-map 클래스는 쓰지 않는다. */
+.kakao-map {
+  position: relative;
+  margin: 0 0 14px;
+}
+
+.kakao-map-canvas {
+  width: 100%;
+  aspect-ratio: 360 / 220;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.kakao-map-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+/* CustomOverlay 기준점(크기 0)에 원의 가운데를 맞추고 이름은 원 아래에 둔다. */
+.kakao-map-marker {
+  position: relative;
+  width: 0;
+  height: 0;
+}
+
+.kakao-map-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid var(--surface);
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.kakao-map-dot.is-pinned {
+  background: var(--pin);
+}
+
+.kakao-map-dot.is-dashed {
+  outline: 2px dashed var(--text);
+  outline-offset: 2px;
+}
+
+.kakao-map-name {
+  position: absolute;
+  left: 0;
+  top: 16px;
+  transform: translateX(-50%);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 /* S3 → S4 연결: 제목 줄 오른쪽의 여행 편집 버튼 */
 .trip-title-row {
   display: flex;
