@@ -21,7 +21,7 @@
 | F-01~F-06 | `createTripDraft(tripInput)` | S1 입력 검증 후 S2에서 사용할 새 초안 생성 |
 | F-01~F-06 | `searchPlaces(query, city)`, `addPlace(draft, place)`, `removePlace(draft, tripPlaceId)`, `setPlacePinned(draft, tripPlaceId, pinned)` | S2와 S4에서 공통 사용. 장소 ID와 여행에 담은 장소 ID를 구분한다. 변경된 초안을 반환한다. |
 | F-01~F-06 | `generateItinerary(draft)` | S2가 최초 생성에 사용하고 F-14가 재구성을 위해 재사용한다. 유효한 결과가 나오면 `itinerary_items`, `last_routed_at`, 장소 수 상태가 갱신된 초안을 반환한다. |
-| F-01~F-06 | `getTravelLeg(from, to, departureLocalDateTime)` | F-05·F-14의 자동 계산과 F-13의 수동 재계산에서 공유한다. 실제 이동 제공자 연동 전에는 개발용 고정값을 사용한다. |
+| F-01~F-06 | `getTravelLeg(from, to, departureLocalDateTime)` | F-05·F-14의 자동 계산과 F-13의 수동 재계산에서 공유한다. 서버가 실제 이동 제공자(국내 자동차 카카오모빌리티, 해외 Google Routes)를 호출하고, 출발 일시는 여행지 좌표의 시간대로 해석한다. F-05·F-14의 계획 단계는 같은 서비스의 일괄 조회 `getTravelLegs(points, pairs, departureLocalDateTime)`로 후보 구간만 조회하고, 확정 일정의 모든 구간은 `getTravelLeg`로 실제 출발 시각에 다시 조회한다. 제공자가 지원하지 않는 수단·지역은 추정값으로 채우지 않고 실패로 돌려준다. 개발용 어림값은 개발 서버에서 명시적으로 켰을 때만 쓰고 화면에 표시한다. |
 | F-07~F-11 | S3의 날짜별 타임라인·지도, S4의 장소 편집 | 날짜 탭·타임라인의 표시 로직은 S6에서도 재사용한다. F-06의 상태·문구는 첫 범위에서 계산하고, 배너 표시와 이동 연결은 S3 담당 범위가 구현한다. |
 | F-12~F-17 | `applyManualEdit(draft, edit)` | S5가 호출한다. 성공 시 영향받은 날짜의 일정이 반영된 초안을 반환한다. |
 | F-12~F-17 | `rebuildItinerary(draft)` | S4가 호출한다. 현재 장소 목록과 핀 상태를 받아 `generateItinerary`를 호출하고, 성공 결과는 S6에서 표시한다. |
