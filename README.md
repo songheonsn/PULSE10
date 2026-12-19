@@ -11,6 +11,7 @@
 | `npm ci` | 저장소를 처음 받았을 때, `git pull` 후 `package-lock.json`이 바뀌었을 때 | `package-lock.json`에 적힌 버전 그대로 의존성을 설치합니다. 세 사람이 같은 버전을 쓰게 됩니다. |
 | `npm run dev` | 개발하면서 화면을 볼 때 | 개발 서버를 켭니다. 브라우저에서 http://localhost:3000 을 엽니다. 파일을 저장하면 화면이 자동으로 바뀌고, 끌 때는 터미널에서 `Ctrl + C`를 누릅니다. |
 | `npm run typecheck` | 커밋 전에 | 타입 오류만 빠르게 검사합니다. |
+| `npm test` | 커밋 전에 | `src/**/*.test.ts` 단위 테스트를 Node 내장 테스트 러너로 실행합니다(추가 패키지 없음, 외부 API 호출 없음). |
 | `npm run build` | PR을 올리기 전에 | 배포용으로 빌드하며 타입 검사도 함께 합니다. 여기서 실패하면 PR에 올리지 않습니다. |
 
 - 새 패키지는 `npm install <패키지>`로 추가하고, 바뀐 `package.json`과 `package-lock.json`을 함께 커밋합니다.
@@ -26,7 +27,22 @@
 | `src/lib/sample.ts` | 부산 샘플을 공통 타입으로 불러오는 `busanSample` |
 | `src/lib/trip.ts` | 일차별 묶기, 날짜·시각 표시 같은 화면 공통 계산 |
 | `src/lib/itinerary/` | F-05 자동 동선 계산(`plan-itinerary.ts`), F-06 장소 수 판단 연결 지점(`place-count.ts`). 화면·F-14는 `@/lib/rebuild/generate-itinerary`의 `generateItinerary`를 부른다. |
-| `src/lib/routing/travel-leg.ts` | F-05·F-13·F-14 공통 `getTravelLeg`. 지금은 개발용 어림값 제공자이며 `ACTIVE_PROVIDER`만 바꿔 실제 이동 서비스로 교체한다. 개발 서버에서 `sessionStorage.setItem("pulse10:dev:routing-fail", "1")`로 이동 조회 실패를 재현할 수 있다. |
+| `src/lib/routing/travel-leg.ts` | F-05·F-13·F-14 공통 `getTravelLeg`(구간 하나, 실제 출발 시각)·`getTravelLegs`(계획용 일괄 조회). 서버 `/api/travel/legs`를 부른다. 개발 서버에서 `sessionStorage.setItem("pulse10:dev:routing-fail", "1")`로 이동 조회 실패를 재현할 수 있다. |
+| `src/lib/routing/server/` | 이동시간 서버 전용 코드: 카카오모빌리티·Google Routes 호출, 이동수단 선택 규칙(`policy.ts`), 현지 시각→UTC(`timezone.ts`), 호출량 제한(`limits.ts`) |
+| `src/lib/routing/planning-matrix.ts` | 동선 계획용 후보 구간 선택과 행렬. 장소마다 가까운 4곳만 조회해 호출량을 줄인다. |
+
+### 이동시간 조회 (F-05·F-13·F-14)
+
+동선 생성(S2)·재구성(S4)·수동 수정(S5)은 모두 서버 `/api/travel/legs`로 실제 이동시간을 받습니다. 키는 `.env.local`에만 두고 서버에서만 씁니다.
+
+| 지역 | 기본 이동수단 | 필요한 키 |
+|---|---|---|
+| 국내 | 자동차(카카오모빌리티 길찾기, 확정 구간은 미래 운행 정보로 현지 출발 시각 반영) | `KAKAO_REST_API_KEY` |
+| 해외 | 직선 1km 이하 도보 → 대중교통 → 자동차, 그 밖은 대중교통 → 자동차(Google Routes) | `GOOGLE_MAPS_API_KEY` + Google Cloud에서 Routes API 사용 설정 |
+
+- 국내 도보·대중교통은 현재 키로 조회할 수 없어 추정하지 않습니다(도보: TMAP 보행자 API 또는 카카오모빌리티 제휴, 대중교통: ODsay 등 또는 Google 지도와 함께 표시할 때 `TRAVEL_GOOGLE_TRANSIT_KR=1`).
+- 키 없이 화면을 맞춰 볼 때는 `TRAVEL_TIME_PROVIDER=dev`를 명시합니다. 이때 화면에 '개발용 어림값'이 표시됩니다. 설정을 바꾸면 `npm run dev`를 다시 시작합니다.
+- 이동시간 결과는 약관상 캐시하지 않습니다. 하루 과금 단위 상한(`TRAVEL_TIME_DAILY_UNITS`, 기본 5000)과 분당 요청 제한이 있습니다. 변수 설명은 [.env.example](.env.example)을 봅니다.
 
 ## 문서
 

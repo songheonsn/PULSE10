@@ -16,6 +16,8 @@ import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
 import { earliestFittingArrive, fitsVisitWindow, toMinutes } from "@/lib/rebuild/schedule-rules";
 import type { ItineraryItem, ManualEdit, Place, ScheduleResult, TravelLeg, TripDraft, Uuid } from "@/types";
 import { getTravelLeg, type GetTravelLeg } from "./get-travel-leg";
+import { TravelLegError } from "@/lib/routing/travel-leg";
+import { routingUnavailableMessage } from "@/lib/itinerary/auto-itinerary";
 
 const EDIT_HINT = "다른 순서나 시각으로 다시 수정해 주세요.";
 const TRAVEL_MODES = ["walk", "subway", "bus", "car"];
@@ -186,8 +188,11 @@ async function fetchLeg(travelLeg: GetTravelLeg, from: Place, to: Place, departu
   let leg: TravelLeg;
   try {
     leg = await travelLeg({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, departure);
-  } catch {
-    throw new EditError("ROUTING_UNAVAILABLE", "이동 정보를 불러오지 못했어요. 다시 시도해 주세요.");
+  } catch (error) {
+    // 키 누락·사용량 한도·경로 없음처럼 원인이 분명하면 F-05와 같은 안내를 쓴다. 수정 전 일정은 그대로다.
+    const message =
+      error instanceof TravelLegError ? routingUnavailableMessage(error) : "이동 정보를 불러오지 못했어요. 다시 시도해 주세요.";
+    throw new EditError("ROUTING_UNAVAILABLE", message);
   }
   const valid =
     TRAVEL_MODES.includes(leg?.travel_mode) && Number.isInteger(leg.travel_minutes) && leg.travel_minutes >= 0;

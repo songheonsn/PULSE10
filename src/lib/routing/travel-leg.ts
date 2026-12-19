@@ -1,18 +1,24 @@
 /**
  * 구간 이동 조회 getTravelLeg (docs/contracts.md "TravelLeg", 제공: F-01~F-06).
- * F-05 자동 생성, F-14 재구성(generateItinerary 경유), F-13 수동 재계산(applyManualEdit)이 모두 이 함수를 쓴다.
+ * F-05 자동 생성, F-14 재구성(generateItinerary 경유), F-13 수동 재계산(applyManualEdit)이 모두 이 파일을 쓴다.
  *
  * 구조
- * - 실제 이동 계산은 TravelLegProvider가 맡는다. 화면·계산 로직은 getTravelLeg만 부르므로
- *   제공자를 바꿔도 호출부는 그대로다.
- * - 지금 연결된 제공자는 개발용(devTravelLegProvider)이다. 좌표 사이 직선거리로 교통수단과 이동 분을 어림한다.
- *   실제 이동 정보가 아니므로 화면에서 실제 소요시간처럼 안내하지 않는다.
- * - 실제 이동 서비스를 붙일 때는 비밀 키를 서버 환경 변수로 두고 서버(Route Handler 등)에서 호출하는 제공자를 만든 뒤,
- *   아래 ACTIVE_PROVIDER 한 줄만 바꾼다. 응답은 TravelLeg 형태로 변환해 돌려준다.
- * - 제공자 응답이 규격(travel_mode 4종, 0 이상의 정수 분)과 다르거나 오류가 나면 TravelLegError를 던진다.
- *   호출부는 이를 ROUTING_UNAVAILABLE로 바꾼다.
+ * - 실제 이동 계산은 TravelLegProvider가 맡는다. 화면·계산 로직은 getTravelLeg / getTravelLegs만 부른다.
+ * - 연결된 제공자는 remoteTravelLegProvider다. 서버 /api/travel/legs가 카카오모빌리티(국내 자동차)·
+ *   Google Routes(해외)를 부른다. 비밀 키는 서버 환경 변수에만 있다.
+ * - getTravelLeg(구간 하나, 실제 출발 시각): 확정 일정과 F-13 수동 재계산. quality "exact"
+ * - getTravelLegs(여러 구간 한 번에): F-05·F-14 계획 단계. quality "plan"(시각에 덜 민감한 값으로 호출 수·비용을 줄인다)
+ * - 서버 응답이 개발용 어림값(source: dev_estimate)인데 화면이 개발용 안내를 하지 않는 빌드라면 받지 않고 실패시킨다.
+ *   개발용 값이 실제 경로처럼 보이지 않게 하기 위해서다.
+ * - 응답이 규격(travel_mode 4종, 0 이상의 정수 분)과 다르거나 오류가 나면 TravelLegError를 던진다.
+ *   호출부는 이를 ROUTING_UNAVAILABLE로 바꾸고 기존 일정과 입력을 그대로 둔다.
  */
 import type { LatLng, TravelLeg, TravelMode } from "@/types";
+import { estimateDevLeg } from "./dev-estimate";
+import { LOCAL_DATE_TIME } from "./local-date-time";
+import { MAX_PAIRS, MAX_POINTS, type TravelErrorCode, type TravelLegsResponse, type TravelQuality } from "./types";
+
+export { distanceKm } from "./dev-estimate";
 
 /**
  * 연동 규격의 getTravelLeg 형태.
@@ -24,23 +30,38 @@ export type GetTravelLeg = (
   departureLocalDateTime: string,
 ) => TravelLeg | Promise<TravelLeg>;
 
-/** 이동 정보 제공자. 실제 API 제공자도 같은 형태로 만든다. */
+/**
+ * 여러 구간을 한 번에 조회한다(계획용). 결과는 pairs 순서이며, 경로가 없다고 확인된 구간은 null이다.
+ * 같은 출발 일시를 모든 구간에 쓴다.
+ */
+export type GetTravelLegs = (
+  points: LatLng[],
+  pairs: [number, number][],
+  departureLocalDateTime: string,
+) => Promise<(TravelLeg | null)[]>;
+
+/** 이동 정보 제공자 */
 export interface TravelLegProvider {
   /** 개발용 여부. 실제 제공자는 false */
   readonly isDevelopment: boolean;
   getLeg(from: LatLng, to: LatLng, departureLocalDateTime: string): Promise<TravelLeg>;
+  /** 일괄 조회. 없으면 getLeg를 구간마다 부른다. */
+  getLegs?(points: LatLng[], pairs: [number, number][], departureLocalDateTime: string): Promise<(TravelLeg | null)[]>;
 }
 
 /** 이동 조회 실패. 호출부(F-05·F-13·F-14)가 ROUTING_UNAVAILABLE로 바꾼다. */
 export class TravelLegError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  /** 서버 오류 코드 또는 ROUTE_NOT_FOUND(제공자가 경로를 찾지 못함) */
+  readonly code: TravelErrorCode | "ROUTE_NOT_FOUND" | null;
+
+  constructor(message: string, options?: { cause?: unknown; code?: TravelLegError["code"] }) {
     super(message, options);
     this.name = "TravelLegError";
+    this.code = options?.code ?? null;
   }
 }
 
 const TRAVEL_MODES: readonly TravelMode[] = ["walk", "subway", "bus", "car"];
-const LOCAL_DATE_TIME = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 규격에 맞는 구간인지 확인하고 필요한 두 값만 돌려준다. */
 export function assertTravelLeg(leg: unknown): TravelLeg {
@@ -54,7 +75,7 @@ export function assertTravelLeg(leg: unknown): TravelLeg {
   return { travel_mode: value.travel_mode as TravelMode, travel_minutes: value.travel_minutes as number };
 }
 
-function isLatLng(point: LatLng): boolean {
+export function isLatLng(point: LatLng): boolean {
   return (
     Number.isFinite(point?.lat) &&
     Number.isFinite(point?.lng) &&
@@ -63,37 +84,12 @@ function isLatLng(point: LatLng): boolean {
   );
 }
 
-// ── 개발용 제공자 ──────────────────────────────────────────────
-
-/** 두 좌표 사이 직선거리(km) */
-export function distanceKm(from: LatLng, to: LatLng): number {
-  const R = 6371;
-  const rad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = rad(to.lat - from.lat);
-  const dLng = rad(to.lng - from.lng);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(from.lat)) * Math.cos(rad(to.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
-}
-
-/** 직선거리를 실제 길 거리로 어림하는 배수 */
-const ROAD_FACTOR = 1.3;
-
 /**
- * 개발용 어림 규칙 (실제 이동 정보 아님). 같은 입력이면 항상 같은 값을 돌려준다.
- * - 길 거리 1.5km 이하: 도보 4.5km/h
- * - 8km 이하: 버스 18km/h + 대기·환승 10분
- * - 25km 이하: 지하철 30km/h + 대기·환승 12분
- * - 그보다 멀면: 자동차 40km/h + 주차 등 5분
- * 분은 5분 단위로 올리고, 도보는 최소 5분이다.
+ * 서버가 개발용 어림값을 돌려주도록 설정된 개발 빌드인지(TRAVEL_TIME_PROVIDER=dev, next.config.ts가 전달).
+ * 화면의 "이동시간은 개발용 어림값입니다" 안내에 쓴다. 운영 빌드에서는 항상 false다.
  */
-function estimateDevLeg(from: LatLng, to: LatLng): TravelLeg {
-  const roadKm = distanceKm(from, to) * ROAD_FACTOR;
-  const roundUp5 = (minutes: number) => Math.max(5, Math.ceil(minutes / 5) * 5);
-  if (roadKm <= 1.5) return { travel_mode: "walk", travel_minutes: roundUp5((roadKm / 4.5) * 60) };
-  if (roadKm <= 8) return { travel_mode: "bus", travel_minutes: roundUp5(10 + (roadKm / 18) * 60) };
-  if (roadKm <= 25) return { travel_mode: "subway", travel_minutes: roundUp5(12 + (roadKm / 30) * 60) };
-  return { travel_mode: "car", travel_minutes: roundUp5(5 + (roadKm / 40) * 60) };
-}
+export const isDevelopmentTravelProvider =
+  process.env.NODE_ENV !== "production" && process.env.PULSE10_TRAVEL_TIME_DEV === "1";
 
 /**
  * 개발 중 이동 조회 실패(ROUTING_UNAVAILABLE) 흐름을 브라우저에서 확인하는 스위치.
@@ -110,6 +106,104 @@ function devRoutingFailureRequested(): boolean {
   }
 }
 
+// ── 서버 API 제공자 ──────────────────────────────────────────
+
+export const TRAVEL_LEGS_PATH = "/api/travel/legs";
+
+/**
+ * 구간 목록을 서버 한 요청의 상한(좌표 25개, 구간 160개)에 맞게 나눈다.
+ * 각 묶음은 그 묶음에서 쓰는 좌표만 보내고 번호를 다시 매긴다.
+ */
+export function splitLegRequests(
+  points: LatLng[],
+  pairs: [number, number][],
+): { points: LatLng[]; pairs: [number, number][]; indexes: number[] }[] {
+  const chunks: { points: LatLng[]; pairs: [number, number][]; indexes: number[]; local: Map<number, number> }[] = [];
+  pairs.forEach(([a, b], k) => {
+    let chunk = chunks.find((c) => {
+      const extra = [a, b].filter((i) => !c.local.has(i)).length;
+      return c.local.size + extra <= MAX_POINTS && c.pairs.length < MAX_PAIRS;
+    });
+    if (!chunk) {
+      chunk = { points: [], pairs: [], indexes: [], local: new Map() };
+      chunks.push(chunk);
+    }
+    const map = (i: number) => {
+      if (!chunk!.local.has(i)) {
+        chunk!.local.set(i, chunk!.points.length);
+        chunk!.points.push(points[i]);
+      }
+      return chunk!.local.get(i)!;
+    };
+    chunk.pairs.push([map(a), map(b)]);
+    chunk.indexes.push(k);
+  });
+  return chunks.map(({ points: p, pairs: q, indexes }) => ({ points: p, pairs: q, indexes }));
+}
+
+async function postLegs(
+  points: LatLng[],
+  pairs: [number, number][],
+  departure: string,
+  quality: TravelQuality,
+  fetcher: typeof fetch,
+  acceptDevEstimates: boolean,
+): Promise<(TravelLeg | null)[]> {
+  let body: TravelLegsResponse;
+  try {
+    const response = await fetcher(TRAVEL_LEGS_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points, pairs, departure, quality }),
+    });
+    body = (await response.json()) as TravelLegsResponse;
+  } catch (error) {
+    throw new TravelLegError("이동 정보를 불러오지 못했습니다.", { cause: error });
+  }
+  if (!body || body.ok !== true) {
+    const failed = body as { code?: TravelErrorCode; message?: string } | null;
+    throw new TravelLegError(failed?.message ?? "이동 정보를 불러오지 못했습니다.", { code: failed?.code ?? null });
+  }
+  if (body.source !== "live" && !(body.source === "dev_estimate" && acceptDevEstimates)) {
+    throw new TravelLegError("개발용 이동 어림값은 실제 경로로 표시할 수 없습니다.");
+  }
+  if (!Array.isArray(body.legs) || body.legs.length !== pairs.length) {
+    throw new TravelLegError("이동 정보 응답 형식이 다릅니다.");
+  }
+  return body.legs.map((leg) => (leg === null ? null : assertTravelLeg(leg)));
+}
+
+/** 서버 /api/travel/legs를 부르는 제공자를 만든다. fetcher는 시험용 */
+export function createRemoteTravelLegProvider(
+  fetcher: typeof fetch = (...args) => fetch(...args),
+  acceptDevEstimates = isDevelopmentTravelProvider,
+): TravelLegProvider {
+  return {
+    isDevelopment: acceptDevEstimates,
+    async getLeg(from, to, departure) {
+      if (devRoutingFailureRequested()) throw new TravelLegError("개발용 이동 조회 실패 스위치가 켜져 있습니다.");
+      const [leg] = await postLegs([from, to], [[0, 1]], departure, "exact", fetcher, acceptDevEstimates);
+      if (!leg) throw new TravelLegError("두 장소 사이 경로를 찾지 못했습니다.", { code: "ROUTE_NOT_FOUND" });
+      return leg;
+    },
+    async getLegs(points, pairs, departure) {
+      if (devRoutingFailureRequested()) throw new TravelLegError("개발용 이동 조회 실패 스위치가 켜져 있습니다.");
+      const result: (TravelLeg | null)[] = pairs.map(() => null);
+      await Promise.all(
+        splitLegRequests(points, pairs).map(async (chunk) => {
+          const legs = await postLegs(chunk.points, chunk.pairs, departure, "plan", fetcher, acceptDevEstimates);
+          chunk.indexes.forEach((k, n) => (result[k] = legs[n]));
+        }),
+      );
+      return result;
+    },
+  };
+}
+
+export const remoteTravelLegProvider: TravelLegProvider = createRemoteTravelLegProvider();
+
+// ── 개발·시험용 제공자 (서버 없이 계산 로직을 시험할 때) ────────────
+
 export const devTravelLegProvider: TravelLegProvider = {
   isDevelopment: true,
   async getLeg(from, to) {
@@ -118,27 +212,65 @@ export const devTravelLegProvider: TravelLegProvider = {
   },
 };
 
-// [교체 지점] 실제 이동 서비스 제공자가 준비되면 이 한 줄만 바꾼다.
-const ACTIVE_PROVIDER: TravelLegProvider = devTravelLegProvider;
+/**
+ * 지금 쓸 제공자. 화면(브라우저)은 항상 서버 API다.
+ * 브라우저 밖(Node 단위 시험·서버 렌더링)에서는 상대 주소 /api/travel/legs를 부를 수 없으므로, 운영 빌드가 아니면
+ * 예전처럼 개발용 제공자를 쓴다. 이 경로의 값은 화면에 표시되지 않는다(동선 생성·수정은 브라우저에서만 호출된다).
+ */
+function activeProvider(): TravelLegProvider {
+  const outsideBrowser = typeof window === "undefined";
+  return outsideBrowser && process.env.NODE_ENV !== "production" ? devTravelLegProvider : remoteTravelLegProvider;
+}
 
-/** 지금 연결된 제공자가 개발용인지. 화면에서 "개발용 이동시간" 안내에 쓴다. */
-export const isDevelopmentTravelProvider = ACTIVE_PROVIDER.isDevelopment;
+function checkDeparture(departure: string): void {
+  if (!LOCAL_DATE_TIME.test(departure)) throw new TravelLegError("출발 일시는 YYYY-MM-DDTHH:MM 형식이어야 합니다.");
+}
+
+async function callProvider<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof TravelLegError) throw error;
+    throw new TravelLegError("이동 정보를 불러오지 못했습니다.", { cause: error });
+  }
+}
 
 /**
  * 연동 규격의 getTravelLeg(from, to, departureLocalDateTime).
  * 입력·응답이 규격과 다르거나 제공자가 실패하면 TravelLegError를 던진다.
  */
-export async function getTravelLeg(from: LatLng, to: LatLng, departureLocalDateTime: string): Promise<TravelLeg> {
+export async function getTravelLeg(
+  from: LatLng,
+  to: LatLng,
+  departureLocalDateTime: string,
+  provider: TravelLegProvider = activeProvider(),
+): Promise<TravelLeg> {
   if (!isLatLng(from) || !isLatLng(to)) throw new TravelLegError("출발지나 목적지 좌표가 올바르지 않습니다.");
-  if (!LOCAL_DATE_TIME.test(departureLocalDateTime)) {
-    throw new TravelLegError("출발 일시는 YYYY-MM-DDTHH:MM 형식이어야 합니다.");
-  }
-  let leg: unknown;
-  try {
-    leg = await ACTIVE_PROVIDER.getLeg(from, to, departureLocalDateTime);
-  } catch (error) {
-    if (error instanceof TravelLegError) throw error;
-    throw new TravelLegError("이동 정보를 불러오지 못했습니다.", { cause: error });
-  }
-  return assertTravelLeg(leg);
+  checkDeparture(departureLocalDateTime);
+  return assertTravelLeg(await callProvider(() => provider.getLeg(from, to, departureLocalDateTime)));
+}
+
+/** 여러 구간 일괄 조회(계획용). 제공자에 일괄 조회가 없으면 구간마다 getLeg를 부른다. */
+export async function getTravelLegs(
+  points: LatLng[],
+  pairs: [number, number][],
+  departureLocalDateTime: string,
+  provider: TravelLegProvider = activeProvider(),
+): Promise<(TravelLeg | null)[]> {
+  if (!points.every(isLatLng)) throw new TravelLegError("좌표가 올바르지 않습니다.");
+  checkDeparture(departureLocalDateTime);
+  if (pairs.length === 0) return [];
+  const legs = await callProvider(async () => {
+    if (provider.getLegs) return provider.getLegs(points, pairs, departureLocalDateTime);
+    return Promise.all(
+      pairs.map(([i, j]) =>
+        provider.getLeg(points[i], points[j], departureLocalDateTime).catch((error: unknown) => {
+          if (error instanceof TravelLegError && error.code === "ROUTE_NOT_FOUND") return null;
+          throw error;
+        }),
+      ),
+    );
+  });
+  if (!Array.isArray(legs) || legs.length !== pairs.length) throw new TravelLegError("이동 정보 응답 형식이 다릅니다.");
+  return legs.map((leg) => (leg === null ? null : assertTravelLeg(leg)));
 }
