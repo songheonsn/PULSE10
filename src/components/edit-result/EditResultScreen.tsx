@@ -14,12 +14,13 @@
 
 import Link from "next/link";
 import { useId, useMemo, useState, useSyncExternalStore } from "react";
+import { PlaceCountBanner } from "@/components/trip/PlaceCountBanner";
+import { subscribeCurrentDraft } from "@/lib/draft-store";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
-import { PlaceCountBanner } from "@/components/trip/PlaceCountBanner";
 import { TripMap } from "@/components/trip/TripMap";
-import { DRAFT_KEY, parseDraft, subscribeCurrentDraft } from "@/lib/draft-store";
+import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
 import { getDayMarkers } from "@/lib/map";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
