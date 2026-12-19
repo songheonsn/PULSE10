@@ -57,6 +57,6 @@ S3·S6 ──저장 성공──▶ S7 내 일정 ──카드 선택──▶ S
 
 - 모바일 우선: 기준 폭 360~480px, 좌우 여백 16px.
 - 색 이름은 `src/app/globals.css`의 CSS 변수(`--accent`, `--pin`, `--banner-bg` 등)를 사용한다.
-- 장소 수 배너(F-06)는 `place_count_status`가 `too_few`·`too_many`이고 문구가 있을 때만 표시한다. S3와, 자동 재구성 직후의 S6에 같은 배너(`PlaceCountBanner`)를 쓴다. 버튼은 `too_few`면 ‘장소 더 담기’, `too_many`면 ‘장소 빼기’이고 둘 다 S4로 간다.
+- 장소 수 배너(F-06)는 `place_count_status`가 `too_few`·`too_many`이고 문구가 있을 때만 표시한다.
 
 현재 첫 화면(`src/app/page.tsx`)은 이 규칙을 부산 샘플로 보여주는 확인용 화면이다. 실제 날짜 탭 전환과 지도는 F-07~F-11 작업에서 구현한다.
