@@ -1,40 +1,47 @@
 /**
- * S1 여행지 검색 (F-01).
- * 지도 제공자 연동 전까지 개발용 고정 목록에서 찾는다. 좌표는 지도 중심(trips.city_lat·city_lng)으로 쓰는 대략값이다.
- * 제공자를 붙일 때도 결과는 CitySelection 형태로 변환해 돌려준다.
+ * S1 여행지 검색 (F-01). 브라우저에서 부른다.
+ * 서버의 /api/cities/search가 국내 지명(카카오)과 해외 도시(Google 자동완성)를 돌려준다.
+ * Google 결과는 좌표가 없어, 고를 때 resolveCity가 /api/cities/resolve로 좌표를 받는다.
+ * 고른 결과는 CitySelection(trips.city_name·city_lat·city_lng)이 된다.
  */
 import type { CitySelection } from "@/types";
+import { createUuid } from "./trip-draft";
+import { PlaceSearchError, readSearchResponse } from "./place-search";
+import type { CityResolveResponse, CitySearchItem, CitySearchResponse } from "./places/types";
 
-interface CityEntry extends CitySelection {
-  /** 검색용 다른 이름 (영문 등) */
-  aliases: string[];
+export type { CitySearchItem } from "./places/types";
+
+/**
+ * Google 자동완성 세션 토큰. 여행지 하나를 고를 때까지 같은 값을 쓰고, 고른 뒤에는 새로 만든다.
+ * (자동완성 여러 번 + 상세 한 번이 한 세션으로 청구된다.)
+ */
+export function createCitySearchSession(): string {
+  return createUuid();
 }
 
-const CITIES: CityEntry[] = [
-  // 부산 좌표는 docs/examples/busan-trip.json과 같다.
-  { name: "부산", lat: 35.1796, lng: 129.0756, aliases: ["busan", "pusan"] },
-  { name: "서울", lat: 37.5665, lng: 126.978, aliases: ["seoul"] },
-  { name: "제주", lat: 33.4996, lng: 126.5312, aliases: ["jeju", "제주도"] },
-  { name: "강릉", lat: 37.7519, lng: 128.8761, aliases: ["gangneung"] },
-  { name: "경주", lat: 35.8562, lng: 129.2247, aliases: ["gyeongju"] },
-  { name: "여수", lat: 34.7604, lng: 127.6622, aliases: ["yeosu"] },
-  { name: "전주", lat: 35.8242, lng: 127.148, aliases: ["jeonju"] },
-  { name: "속초", lat: 38.207, lng: 128.5918, aliases: ["sokcho"] },
-  { name: "인천", lat: 37.4563, lng: 126.7052, aliases: ["incheon"] },
-  { name: "대구", lat: 35.8714, lng: 128.6014, aliases: ["daegu"] },
-  { name: "대전", lat: 36.3504, lng: 127.3845, aliases: ["daejeon"] },
-  { name: "광주", lat: 35.1595, lng: 126.8526, aliases: ["gwangju"] },
-];
+async function getJson<T extends { ok: true }>(url: string): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, { headers: { Accept: "application/json" } });
+  } catch {
+    throw new PlaceSearchError("PROVIDER_ERROR", "네트워크에 연결하지 못했습니다. 연결을 확인하고 다시 검색해 주세요.");
+  }
+  return readSearchResponse<T>(response);
+}
 
-const MAX_RESULTS = 8;
-
-/** 이름이나 다른 이름에 검색어가 들어간 여행지를 돌려준다. 빈 검색어는 빈 배열. */
-export function searchCities(query: string): CitySelection[] {
-  const q = query.trim().toLowerCase();
+/** 이름으로 국내외 여행지 후보를 찾는다. 빈 검색어는 빈 배열. 실패하면 PlaceSearchError */
+export async function searchCities(query: string, sessionToken: string): Promise<CitySearchItem[]> {
+  const q = query.trim();
   if (!q) return [];
-  return CITIES.filter(
-    (city) => city.name.toLowerCase().includes(q) || city.aliases.some((alias) => alias.includes(q)),
-  )
-    .slice(0, MAX_RESULTS)
-    .map(({ name, lat, lng }) => ({ name, lat, lng }));
+  const params = new URLSearchParams({ q, session: sessionToken });
+  const body = await getJson<Extract<CitySearchResponse, { ok: true }>>(`/api/cities/search?${params}`);
+  return body.items;
+}
+
+/** 고른 후보의 좌표가 있으면 그대로, 없으면(Google) 서버에서 받아 CitySelection으로 돌려준다. */
+export async function resolveCity(item: CitySearchItem, sessionToken: string): Promise<CitySelection> {
+  if (item.city) return item.city;
+  const params = new URLSearchParams({ id: item.id, session: sessionToken });
+  const body = await getJson<Extract<CityResolveResponse, { ok: true }>>(`/api/cities/resolve?${params}`);
+  return body.city;
 }
