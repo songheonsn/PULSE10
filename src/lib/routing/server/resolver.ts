@@ -1,0 +1,228 @@
+/**
+ * 이동시간 요청 해석. 서버 전용.
+ *
+ * 1. 같은 요청 안의 같은 구간(좌표 기준)을 하나로 합친다. 5m 이내 같은 위치는 0분 도보로 채운다(외부 호출 없음).
+ * 2. 구간마다 policy.planAttempts로 시도할 제공자 순서를 정한다. 지원하지 않는 수단이면 UNSUPPORTED_MODE.
+ * 3. 단계별로 실행한다. 1단계는 모든 구간의 첫 수단, 경로가 없던 구간만 2단계에서 다음 수단 …
+ *    - 계획(plan) 단계의 카카오 자동차: 같은 출발지에서 반경 10km 안 목적지가 3곳 이상이면 다중 목적지 1건으로 묶는다.
+ *    - 계획 단계의 Google: GOOGLE_ROUTE_MATRIX_ENABLED=1이면 같은 출발지·수단을 행렬 한 줄로 묶는다(과금 요소 수는 같고 요청 수가 준다).
+ *    - 확정(exact) 단계: 실제 출발 시각으로 단건 조회한다(카카오 미래 운행 정보, Google 대중교통·교통 반영 자동차).
+ * 4. 모든 수단에서 경로가 없으면 그 구간은 null이다. 추정값으로 채우지 않는다.
+ * 외부 API 오류(권한·한도·응답 없음)는 요청 전체를 실패시킨다. 호출부는 기존 일정과 입력을 그대로 둔다.
+ */
+import type { LatLng } from "@/types";
+import { distanceKm } from "../dev-estimate";
+import type { DepartureBasis, ResolvedLeg, TravelLegsRequest } from "../types";
+import type { TravelConfig } from "./config";
+import {
+  fitsKakaoMultiRadius,
+  KAKAO_MULTI_MAX_DESTINATIONS,
+  KAKAO_MULTI_MIN_DESTINATIONS,
+  kakaoCarLeg,
+  kakaoCarRow,
+} from "./kakao";
+import { GOOGLE_MATRIX_MAX_ELEMENTS, googleMatrixRow, googleRoute, type GoogleMode, type GoogleRouteOptions } from "./google";
+import { planAttempts, type Attempt } from "./policy";
+import { localToUtc, timeZoneAt, toRfc3339, transitDeparture } from "./timezone";
+import { TravelServiceError, type UpstreamContext } from "./upstream";
+
+export interface ResolveDeps {
+  config: TravelConfig;
+  ctx: UpstreamContext;
+  now: Date;
+}
+
+/** 같은 위치로 보는 거리(km). 카카오는 5m 이내 구간을 탐색하지 않는다(result_code 104). */
+const SAME_POINT_KM = 0.005;
+
+interface Unique {
+  from: LatLng;
+  to: LatLng;
+  attempts: Attempt[];
+  result: ResolvedLeg | null;
+  done: boolean;
+}
+
+const pointKey = (p: LatLng) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const k = key(item);
+    map.set(k, [...(map.get(k) ?? []), item]);
+  }
+  return map;
+}
+
+export async function resolveLegs(
+  request: TravelLegsRequest,
+  deps: ResolveDeps,
+): Promise<{ legs: (ResolvedLeg | null)[]; deduplicated: number }> {
+  const { config, ctx, now } = deps;
+  const mode = request.mode ?? "auto";
+
+  // 1. 중복 합치기
+  const uniqueByKey = new Map<string, Unique>();
+  const order: Unique[] = request.pairs.map(([i, j]) => {
+    const from = request.points[i];
+    const to = request.points[j];
+    const key = `${pointKey(from)}>${pointKey(to)}`;
+    let unique = uniqueByKey.get(key);
+    if (!unique) {
+      unique = { from, to, attempts: [], result: null, done: false };
+      uniqueByKey.set(key, unique);
+    }
+    return unique;
+  });
+  const uniques = [...uniqueByKey.values()];
+  let local = 0;
+
+  // 2. 제공자 순서 정하기
+  for (const u of uniques) {
+    if (distanceKm(u.from, u.to) < SAME_POINT_KM) {
+      u.result = { travel_mode: "walk", travel_minutes: 0, provider: "local", basis: "time_independent" };
+      u.done = true;
+      local += 1;
+      continue;
+    }
+    const plan = planAttempts(u.from, u.to, mode, config);
+    if (!plan.ok) throw new TravelServiceError("UNSUPPORTED_MODE", plan.message);
+    u.attempts = plan.attempts;
+  }
+  const needs = (provider: Attempt["provider"]) => uniques.some((u) => u.attempts.some((a) => a.provider === provider));
+  if (needs("kakao") && !config.kakaoKey) {
+    throw new TravelServiceError("NOT_CONFIGURED", "국내 이동시간 조회에 필요한 KAKAO_REST_API_KEY가 서버에 설정되지 않았어요.");
+  }
+  if (needs("google") && !config.googleKey) {
+    throw new TravelServiceError("NOT_CONFIGURED", "해외 이동시간 조회에 필요한 GOOGLE_MAPS_API_KEY가 서버에 설정되지 않았어요.");
+  }
+
+  // 3. 단계별 실행
+  const maxStages = Math.max(0, ...uniques.map((u) => u.attempts.length));
+  for (let stage = 0; stage < maxStages; stage++) {
+    const pending = uniques.filter((u) => !u.done && u.attempts[stage]);
+    const kakao = pending.filter((u) => u.attempts[stage].provider === "kakao");
+    const google = pending.filter((u) => u.attempts[stage].provider === "google");
+    await Promise.all([
+      ...kakaoTasks(kakao, request, deps),
+      ...googleTasks(google, stage, request, deps),
+    ]);
+  }
+
+  const legs = order.map((u) => u.result);
+  return { legs, deduplicated: request.pairs.length - uniques.length + local };
+}
+
+const settle = (u: Unique, leg: Omit<ResolvedLeg, "provider" | "basis"> | null, provider: ResolvedLeg["provider"], basis: DepartureBasis) => {
+  if (leg) {
+    u.result = { ...leg, provider, basis };
+    u.done = true;
+  }
+};
+
+/** 카카오 자동차 작업 목록 */
+function kakaoTasks(units: Unique[], request: TravelLegsRequest, deps: ResolveDeps): Promise<void>[] {
+  const key = deps.config.kakaoKey!;
+  const { ctx } = deps;
+  const tasks: Promise<void>[] = [];
+
+  if (request.quality === "exact") {
+    // 국내는 Asia/Seoul이므로 현지 일시가 곧 KST다. 미래 운행 정보는 현재 이후 시각만 받는다.
+    const future = localToUtc(request.departure, "Asia/Seoul").getTime() > deps.now.getTime() + 60_000;
+    const departureKst = future ? request.departure.replace(/[-T:]/g, "") : null;
+    for (const u of units) {
+      tasks.push(
+        kakaoCarLeg(ctx, key, u.from, u.to, departureKst).then((minutes) =>
+          settle(u, minutes === null ? null : { travel_mode: "car", travel_minutes: minutes }, "kakao", future ? "scheduled" : "current_traffic"),
+        ),
+      );
+    }
+    return tasks;
+  }
+
+  for (const group of groupBy(units, (u) => pointKey(u.from)).values()) {
+    const inRadius = group.filter((u) => fitsKakaoMultiRadius(u.from, u.to));
+    const multi = inRadius.length >= KAKAO_MULTI_MIN_DESTINATIONS ? inRadius : [];
+    for (const row of chunk(multi, KAKAO_MULTI_MAX_DESTINATIONS)) {
+      tasks.push(
+        kakaoCarRow(ctx, key, row[0].from, row.map((u) => u.to)).then((minutes) =>
+          row.forEach((u, k) => {
+            const m = minutes[k];
+            settle(u, m === null ? null : { travel_mode: "car", travel_minutes: m }, "kakao", "current_traffic");
+          }),
+        ),
+      );
+    }
+    for (const u of group.filter((u) => !multi.includes(u))) {
+      tasks.push(
+        kakaoCarLeg(ctx, key, u.from, u.to, null).then((minutes) =>
+          settle(u, minutes === null ? null : { travel_mode: "car", travel_minutes: minutes }, "kakao", "current_traffic"),
+        ),
+      );
+    }
+  }
+  return tasks;
+}
+
+/** Google 수단별 출발 시각 옵션과 기록할 반영 방식 */
+function googleOptions(
+  mode: GoogleMode,
+  from: LatLng,
+  request: TravelLegsRequest,
+  deps: ResolveDeps,
+): { options: GoogleRouteOptions; basis: DepartureBasis } {
+  if (mode === "WALK") return { options: {}, basis: "time_independent" };
+  const timeZone = timeZoneAt(from);
+  if (mode === "TRANSIT") {
+    const { instant, basis } = transitDeparture(request.departure, timeZone, deps.now);
+    return { options: { departureTime: toRfc3339(instant) }, basis };
+  }
+  // DRIVE: 확정 단계이고 출발 시각이 미래면 교통 반영(Pro), 아니면 교통 미반영(Essentials, 시각 없음)
+  const instant = localToUtc(request.departure, timeZone);
+  if (request.quality === "exact" && deps.config.googleTrafficAware && instant.getTime() > deps.now.getTime() + 60_000) {
+    return { options: { departureTime: toRfc3339(instant), trafficAware: true }, basis: "scheduled" };
+  }
+  return { options: {}, basis: "time_independent" };
+}
+
+function googleTasks(units: Unique[], stage: number, request: TravelLegsRequest, deps: ResolveDeps): Promise<void>[] {
+  const key = deps.config.googleKey!;
+  const { ctx } = deps;
+  const tasks: Promise<void>[] = [];
+  const modeOf = (u: Unique) => (u.attempts[stage] as { mode: GoogleMode }).mode;
+  const useMatrix = request.quality === "plan" && deps.config.googleRouteMatrix;
+
+  for (const group of groupBy(units, (u) => `${modeOf(u)}|${pointKey(u.from)}`).values()) {
+    const mode = modeOf(group[0]);
+    const { options, basis } = googleOptions(mode, group[0].from, request, deps);
+    if (useMatrix && group.length >= 2) {
+      for (const row of chunk(group, GOOGLE_MATRIX_MAX_ELEMENTS[mode])) {
+        tasks.push(
+          googleMatrixRow(ctx, key, row[0].from, row.map((u) => u.to), mode, options).then((minutes) =>
+            row.forEach((u, k) => {
+              const m = minutes[k];
+              // 행렬 요소에는 차량 종류가 없다. 계획 단계는 분만 쓰므로 대중교통은 bus로 두고, 확정 단계에서 실제 수단을 받는다.
+              const travel_mode = mode === "WALK" ? "walk" : mode === "DRIVE" ? "car" : "bus";
+              settle(u, m === null ? null : { travel_mode, travel_minutes: m }, "google", basis);
+            }),
+          ),
+        );
+      }
+      continue;
+    }
+    for (const u of group) {
+      tasks.push(
+        googleRoute(ctx, key, u.from, u.to, mode, options).then((route) =>
+          settle(u, route && { travel_mode: route.travel_mode, travel_minutes: route.minutes }, "google", basis),
+        ),
+      );
+    }
+  }
+  return tasks;
+}
