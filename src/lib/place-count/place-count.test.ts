@@ -13,11 +13,11 @@ import type { PlaceCountAssessment, ScheduleResult, TripDraft } from "@/types";
 import { assessWithClaude, PlaceCountAiError, resolveModel, DEFAULT_MODEL, type MessagesClient } from "./claude";
 import { createPlaceCountRequester } from "./client";
 import { DailyBudget, RateLimiter, ResultCache } from "./guard";
-import { handlePlaceCountRequest, type PlaceCountHandlerDeps } from "./handler";
+import { clientIp, handlePlaceCountRequest, type PlaceCountHandlerDeps } from "./handler";
 import { SYSTEM_PROMPT, buildUserMessage } from "./prompt";
 import { buildPlaceCountSummary } from "./summary";
 import { busanBeforeGeneration, makeDraft, makePlace, many } from "./test-fixtures";
-import type { PlaceCountSummary } from "./types";
+import { MAX_BODY_BYTES, MAX_CATEGORIES, MAX_DAY_DETAILS, MAX_UNSCHEDULED_DETAILS, type PlaceCountSummary } from "./types";
 import { parseAssessmentOutput, parseSummary } from "./validate";
 
 const NOW = new Date("2026-12-11T00:00:00Z");
@@ -66,8 +66,8 @@ function fakeClient(reply: FakeReply | ((body: Anthropic.MessageCreateParamsNonS
 function ruleBasedReply(body: Anthropic.MessageCreateParamsNonStreaming): FakeReply {
   const content = body.messages[0].content as string;
   const s = JSON.parse(content.split("\n")[1]) as PlaceCountSummary;
-  const timeShortage = s.unscheduled.filter((u) => u.hours_constraint === "none").length;
-  const free = s.days.reduce((sum, d) => sum + d.free_minutes, 0);
+  const timeShortage = s.unscheduled_count - s.unscheduled_hours_limited_count;
+  const free = s.totals.free_minutes;
   if (timeShortage > 0) return { text: JSON.stringify({ status: "too_many", message: MANY_MSG }) };
   if (free > (s.day_count * s.day_window_minutes) / 2) return { text: JSON.stringify({ status: "too_few", message: FEW_MSG }) };
   return { text: JSON.stringify({ status: "ok", message: null }) };
@@ -77,7 +77,9 @@ function makeDeps(overrides: Partial<PlaceCountHandlerDeps> = {}, reply: Paramet
   const fake = fakeClient(reply);
   const deps: PlaceCountHandlerDeps = {
     assess: (summary) => assessWithClaude(fake.client, DEFAULT_MODEL, summary),
-    rateLimiter: new RateLimiter(100, 60_000),
+    ipRateLimiter: new RateLimiter(100, 60_000),
+    ipDailyLimiter: new RateLimiter(100, 86_400_000),
+    globalMinuteLimiter: new RateLimiter(100, 60_000),
     dailyBudget: new DailyBudget(100),
     cache: new ResultCache(60_000),
     ...overrides,
@@ -162,6 +164,40 @@ describe("요약(summary): 판단에 필요한 최소 데이터", () => {
       const s = await summaryOf(draft);
       assert.deepEqual(parseSummary(JSON.parse(JSON.stringify(s))), s);
     }
+  });
+});
+
+describe("큰 여행도 요약이 서버 상한 안에 들어간다 (리뷰 6)", () => {
+  test("분류 35종·장소 120곳·60일 여행: 검증 통과, 개수는 정확, 본문 16KB 이하", async () => {
+    const places = Array.from({ length: 120 }, (_, i) => ({
+      category: `아주긴분류이름으로상한을시험하는카테고리${String(i % 35).padStart(2, "0")}번째분류`,
+    }));
+    const draft = await routed(makeDraft(60, places));
+    const s = buildPlaceCountSummary(draft);
+    const body = JSON.stringify(s);
+    assert.ok(new TextEncoder().encode(body).byteLength <= MAX_BODY_BYTES, `요약 ${body.length}자`);
+    assert.equal(s.categories.length, MAX_CATEGORIES);
+    assert.equal(s.categories.reduce((sum, c) => sum + c.count, 0), 120);
+    assert.ok(s.categories.some((c) => c.category === "기타"));
+    assert.equal(s.days.length, MAX_DAY_DETAILS);
+    assert.equal(s.listed_count, 120);
+    assert.ok(s.totals.empty_days >= s.days.filter((d) => d.visits === 0).length, "합계는 잘린 날짜까지 센다");
+    assert.deepEqual(parseSummary(JSON.parse(body)), s);
+  });
+
+  test("하루에 장소 80곳: 미배치 세부는 상한까지만, 개수는 정확", async () => {
+    const s = buildPlaceCountSummary(await routed(makeDraft(1, many(80))));
+    assert.equal(s.unscheduled.length, MAX_UNSCHEDULED_DETAILS);
+    assert.equal(s.scheduled_count + s.unscheduled_count, 80);
+    assert.deepEqual(parseSummary(JSON.parse(JSON.stringify(s))), s);
+  });
+
+  test("이미 \"기타\" 분류가 있어도 하나로 합친다", async () => {
+    const places = [...many(3, { category: "기타" }), ...Array.from({ length: 40 }, (_, i) => ({ category: `분류${i}` }))];
+    const s = buildPlaceCountSummary(await routed(makeDraft(10, places)));
+    assert.equal(s.categories.filter((c) => c.category === "기타").length, 1);
+    assert.equal(s.categories.reduce((sum, c) => sum + c.count, 0), 43);
+    assert.ok(parseSummary(JSON.parse(JSON.stringify(s))));
   });
 });
 
@@ -304,11 +340,34 @@ describe("API 핸들러", () => {
     assert.equal(calls.length, 0, "거절한 요청은 Claude를 부르지 않는다");
   });
 
-  test("허용 목록의 출처는 받는다", async () => {
-    const { deps } = makeDeps({ allowedOrigins: ["https://pulse10.example"] });
+  test("브라우저가 같은 사이트의 다른 출처(same-site)로 보내면 거절한다", async () => {
+    const { deps } = makeDeps();
     const s = await summaryOf(busanBeforeGeneration());
-    const response = await handlePlaceCountRequest(apiRequest(s, { origin: "https://pulse10.example", host: "internal:3000" }), deps);
-    assert.equal(response.status, 200);
+    const res = await handlePlaceCountRequest(apiRequest(s, { "sec-fetch-site": "same-site", origin: "https://www.localhost:3000" }), deps);
+    assert.equal(res.status, 403);
+    // 같은 출처면 받는다
+    assert.equal((await handlePlaceCountRequest(apiRequest(s, { "sec-fetch-site": "same-origin" }), deps)).status, 200);
+  });
+
+  test("본문을 읽으며 크기 상한을 넘으면 멈춘다(Content-Length 없는 전송)", async () => {
+    const { deps } = makeDeps();
+    let pulled = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(8 * 1024).fill(0x20));
+        if (pulled > 1000) controller.close();
+      },
+    });
+    const req = new Request("http://localhost:3000/api/place-count", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:3000", host: "localhost:3000" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    assert.equal(req.headers.get("content-length"), null);
+    assert.equal((await handlePlaceCountRequest(req, deps)).status, 413);
+    assert.ok(pulled < 10, `상한을 넘으면 더 읽지 않는다 (읽은 조각 ${pulled})`);
   });
 
   test("같은 요약은 캐시·처리 중 요청을 재사용해 Claude를 한 번만 부른다", async () => {
@@ -322,18 +381,51 @@ describe("API 핸들러", () => {
     assert.deepEqual(await c.json(), { assessment: { status: "too_many", message: MANY_MSG }, source: "cache" });
   });
 
-  test("IP별 호출 제한과 하루 상한", async () => {
+  test("클라이언트 IP: 신뢰할 프록시가 붙인 값만 쓰고, 앞쪽 위조 값은 무시한다", () => {
+    const req = (xff?: string) =>
+      apiRequest({}, xff === undefined ? {} : { "x-forwarded-for": xff });
+    assert.equal(clientIp(req("1.1.1.1"), 0), null, "기본(0)은 X-Forwarded-For를 믿지 않는다");
+    assert.equal(clientIp(req("6.6.6.6, 203.0.113.7"), 1), "203.0.113.7", "프록시 1개: 마지막 값");
+    assert.equal(clientIp(req("6.6.6.6, 203.0.113.7, 10.0.0.2"), 2), "203.0.113.7", "프록시 2개: 뒤에서 두 번째");
+    assert.equal(clientIp(req(), 1), null);
+  });
+
+  test("IP를 알 수 없으면 IP별 제한을 건너뛰어 사용자들이 한 버킷을 나눠 쓰지 않는다", async () => {
+    const { deps } = makeDeps({ ipRateLimiter: new RateLimiter(1, 60_000), ipDailyLimiter: new RateLimiter(1, 86_400_000) });
+    const drafts = [makeDraft(1, many(10)), makeDraft(3, many(2)), makeDraft(2, many(6))];
+    for (const d of drafts) assert.equal((await handlePlaceCountRequest(apiRequest(await summaryOf(d)), deps)).status, 200);
+  });
+
+  test("X-Forwarded-For를 바꿔도 신뢰 프록시 뒤에서는 실제 IP 기준으로 제한된다", async () => {
+    const { deps } = makeDeps({ trustedProxyHops: 1, ipRateLimiter: new RateLimiter(2, 60_000) });
+    const statuses: number[] = [];
+    for (const [i, d] of [makeDraft(1, many(10)), makeDraft(3, many(2)), makeDraft(2, many(6))].entries()) {
+      const res = await handlePlaceCountRequest(apiRequest(await summaryOf(d), { "x-forwarded-for": `9.9.9.${i}, 203.0.113.7` }), deps);
+      statuses.push(res.status);
+    }
+    assert.deepEqual(statuses, [200, 200, 429]);
+  });
+
+  test("IP별 하루 상한·서버 분당 상한·서버 하루 상한은 실제 Claude 호출만 센다", async () => {
     const s1 = await summaryOf(makeDraft(1, many(10)));
     const s2 = await summaryOf(makeDraft(3, many(2)));
-    const limited = makeDeps({ rateLimiter: new RateLimiter(1, 60_000) });
-    assert.equal((await handlePlaceCountRequest(apiRequest(s1, { "x-forwarded-for": "1.1.1.1" }), limited.deps)).status, 200);
-    assert.equal((await handlePlaceCountRequest(apiRequest(s2, { "x-forwarded-for": "1.1.1.1" }), limited.deps)).status, 429);
-    assert.equal((await handlePlaceCountRequest(apiRequest(s2, { "x-forwarded-for": "2.2.2.2" }), limited.deps)).status, 200);
+    const ipHeaders = { "x-forwarded-for": "203.0.113.7" };
+
+    const perIp = makeDeps({ trustedProxyHops: 1, ipDailyLimiter: new RateLimiter(1, 86_400_000) });
+    assert.equal((await handlePlaceCountRequest(apiRequest(s1, ipHeaders), perIp.deps)).status, 200);
+    assert.equal((await handlePlaceCountRequest(apiRequest(s1, ipHeaders), perIp.deps)).status, 200, "캐시 적중은 세지 않음");
+    const blocked = await handlePlaceCountRequest(apiRequest(s2, ipHeaders), perIp.deps);
+    assert.equal(blocked.status, 429);
+    assert.deepEqual(await blocked.json(), { error: "CLIENT_DAILY_LIMIT" });
+    assert.equal((await handlePlaceCountRequest(apiRequest(s2, { "x-forwarded-for": "198.51.100.1" }), perIp.deps)).status, 200);
+
+    const global = makeDeps({ globalMinuteLimiter: new RateLimiter(1, 60_000) });
+    assert.equal((await handlePlaceCountRequest(apiRequest(s1), global.deps)).status, 200);
+    assert.deepEqual(await (await handlePlaceCountRequest(apiRequest(s2), global.deps)).json(), { error: "GLOBAL_RATE_LIMITED" });
 
     const budget = makeDeps({ dailyBudget: new DailyBudget(1) });
     assert.equal((await handlePlaceCountRequest(apiRequest(s1), budget.deps)).status, 200);
-    assert.equal((await handlePlaceCountRequest(apiRequest(s2), budget.deps)).status, 429);
-    // 캐시 적중은 상한과 무관
+    assert.deepEqual(await (await handlePlaceCountRequest(apiRequest(s2), budget.deps)).json(), { error: "DAILY_LIMIT" });
     assert.equal((await handlePlaceCountRequest(apiRequest(s1), budget.deps)).status, 200);
     assert.equal(budget.calls.length, 1);
   });

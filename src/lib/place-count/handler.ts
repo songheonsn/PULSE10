@@ -3,11 +3,15 @@
  *
  * 브라우저는 요약(PlaceCountSummary)만 보낸다. 프롬프트·모델·출력 형식은 서버에 고정되어 있어
  * 요청으로 바꿀 수 없다. 처리 순서:
- * 1. 같은 출처 요청인지, JSON인지, 본문 크기가 상한 안인지 확인한다.
- * 2. IP별 호출 제한을 확인한다.
- * 3. 요약을 엄격하게 검증·정규화한다.
+ * 1. 같은 출처(이 앱 페이지)에서 보낸 JSON 요청인지 확인한다. 판단 API는 앱 페이지만 부르므로 다른 출처는 받지 않는다.
+ * 2. 클라이언트 IP를 알 수 있으면 IP별 요청 수를 제한한다.
+ * 3. 본문을 읽으며 크기 상한을 넘는 순간 멈추고, 요약을 엄격하게 검증·정규화한다.
  * 4. 같은 요약의 결과가 캐시에 있으면 돌려주고, 처리 중이면 그 결과를 기다린다.
- * 5. 하루 호출 상한 안이면 Claude를 부른다.
+ * 5. 실제로 Claude를 부를 때만 IP별 하루 상한, 서버 전체 분당 상한, 서버 전체 하루 상한을 차례로 쓴다.
+ *
+ * 클라이언트 IP: X-Forwarded-For는 클라이언트가 임의로 넣을 수 있으므로, 신뢰할 프록시 수(trustedProxyHops)가
+ * 설정된 경우에만 그 프록시가 붙인 값을 쓴다. 알 수 없으면 IP별 제한을 건너뛰고(모든 사용자를 한 버킷에 넣지 않는다)
+ * 서버 전체 상한으로 비용을 막는다.
  *
  * 성공 응답: 200 { assessment: { status, message }, source: "ai" | "cache" | "disabled" }
  * 실패 응답: 4xx/5xx { error: 코드 }. 브라우저는 성공이 아니면 ok/null로 처리해 배너를 숨긴다.
@@ -41,24 +45,39 @@ export interface PlaceCountHandlerDeps {
         usage?: { input_tokens: number; output_tokens: number };
       }>)
     | null;
-  rateLimiter: RateLimiter;
+  /** IP별 요청 수 제한 (IP를 알 수 있을 때만) */
+  ipRateLimiter: RateLimiter;
+  /** IP별 하루 Claude 호출 제한 (IP를 알 수 있을 때만, 캐시 적중은 세지 않음) */
+  ipDailyLimiter: RateLimiter;
+  /** 서버 전체 분당 Claude 호출 제한 (캐시 적중은 세지 않음) */
+  globalMinuteLimiter: RateLimiter;
+  /** 서버 전체 하루 Claude 호출 상한 */
   dailyBudget: DailyBudget;
   cache: ResultCache;
-  /** 추가로 허용할 출처 (예: https://pulse10.example) */
-  allowedOrigins?: readonly string[];
+  /**
+   * 앞단에서 X-Forwarded-For에 주소를 덧붙이는 신뢰할 프록시 수. 0이면 X-Forwarded-For를 쓰지 않는다.
+   * 예: Vercel·로드밸런서 하나 뒤면 1
+   */
+  trustedProxyHops?: number;
   /** 키·본문·IP를 담지 않는 요약 로그 */
   log?: (event: PlaceCountLogEvent) => void;
   now?: () => number;
 }
 
 const NONE: PlaceCountAssessment = { status: "ok", message: null };
+const GLOBAL_KEY = "*";
 
-class BudgetExceededError extends Error {
-  constructor() {
-    super("daily budget exceeded");
-    this.name = "BudgetExceededError";
+class LimitExceededError extends Error {
+  readonly code: string;
+
+  constructor(code: string) {
+    super(code);
+    this.name = "LimitExceededError";
+    this.code = code;
   }
 }
+
+class BodyTooLargeError extends Error {}
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -68,13 +87,15 @@ function fail(error: string, status: number): Response {
   return json({ error }, status);
 }
 
-/** 브라우저가 같은 사이트에서 보낸 요청인지. Origin이 없으면 거절한다. */
-export function isSameOrigin(request: Request, allowedOrigins: readonly string[] = []): boolean {
+/**
+ * 이 앱 페이지에서 보낸 요청인지. Origin이 없거나 다른 호스트면 거절한다.
+ * 브라우저가 Sec-Fetch-Site를 보내면 same-origin이어야 한다.
+ */
+export function isSameOrigin(request: Request): boolean {
   const fetchSite = request.headers.get("sec-fetch-site");
   if (fetchSite && fetchSite !== "same-origin") return false;
   const origin = request.headers.get("origin");
   if (!origin) return false;
-  if (allowedOrigins.includes(origin)) return true;
   let originHost: string;
   try {
     originHost = new URL(origin).host;
@@ -87,17 +108,46 @@ export function isSameOrigin(request: Request, allowedOrigins: readonly string[]
   return hosts.includes(originHost);
 }
 
-/** 호출 제한 키. 신뢰할 수 있는 프록시 뒤에 있을 때만 X-Forwarded-For가 의미 있다. */
-export function clientKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
+/**
+ * 신뢰할 프록시가 기록한 클라이언트 IP. 알 수 없으면 null.
+ * X-Forwarded-For는 "클라이언트, 프록시1, 프록시2…" 순서로 쌓인다. 클라이언트가 앞쪽에 임의 값을 넣을 수 있으므로
+ * 뒤에서 trustedProxyHops번째 값(가장 바깥 신뢰 프록시가 본 주소)만 쓴다.
+ */
+export function clientIp(request: Request, trustedProxyHops = 0): string | null {
+  if (trustedProxyHops < 1) return null;
+  const chain = (request.headers.get("x-forwarded-for") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (chain.length < trustedProxyHops) return null;
+  return chain[chain.length - trustedProxyHops] || null;
 }
 
-async function readBody(request: Request): Promise<string | null> {
+/** 본문을 읽으며 상한을 넘는 순간 멈춘다. Content-Length가 크면 읽지 않는다. */
+async function readBody(request: Request, maxBytes = MAX_BODY_BYTES): Promise<string> {
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_BODY_BYTES) return null;
-  const text = await request.text();
-  return new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES ? null : text;
+  if (declared > maxBytes) throw new BodyTooLargeError();
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new BodyTooLargeError();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
 export function summaryKey(summary: PlaceCountSummary): string {
@@ -110,24 +160,24 @@ export async function handlePlaceCountRequest(request: Request, deps: PlaceCount
   const log = (outcome: string, extra: Omit<PlaceCountLogEvent, "outcome" | "ms"> = {}) =>
     deps.log?.({ outcome, ms: now() - started, ...extra });
 
-  if (!isSameOrigin(request, deps.allowedOrigins)) {
+  if (!isSameOrigin(request)) {
     log("forbidden_origin");
     return fail("FORBIDDEN", 403);
   }
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     return fail("UNSUPPORTED_MEDIA_TYPE", 415);
   }
-  if (!deps.rateLimiter.take(clientKey(request))) {
+  const ip = clientIp(request, deps.trustedProxyHops);
+  if (ip !== null && !deps.ipRateLimiter.take(ip)) {
     log("rate_limited_client");
     return fail("RATE_LIMITED", 429);
   }
 
-  const body = await readBody(request);
-  if (body === null) return fail("PAYLOAD_TOO_LARGE", 413);
   let raw: unknown;
   try {
-    raw = JSON.parse(body);
-  } catch {
+    raw = JSON.parse(await readBody(request));
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) return fail("PAYLOAD_TOO_LARGE", 413);
     return fail("INVALID_JSON", 400);
   }
   const summary = parseSummary(raw);
@@ -151,16 +201,19 @@ export async function handlePlaceCountRequest(request: Request, deps: PlaceCount
 
   try {
     const assessment = await deps.cache.getOrLoad(key, async () => {
-      if (!deps.dailyBudget.take()) throw new BudgetExceededError();
+      // 실제 호출 직전에만 센다. 같은 요약이 처리 중이면 여기까지 오지 않는다.
+      if (ip !== null && !deps.ipDailyLimiter.take(ip)) throw new LimitExceededError("CLIENT_DAILY_LIMIT");
+      if (!deps.globalMinuteLimiter.take(GLOBAL_KEY)) throw new LimitExceededError("GLOBAL_RATE_LIMITED");
+      if (!deps.dailyBudget.take()) throw new LimitExceededError("DAILY_LIMIT");
       const result = await assess(summary);
       log("ai", result.usage ?? {});
       return result.assessment;
     });
     return json({ assessment, source: "ai" } satisfies PlaceCountResponseBody);
   } catch (error) {
-    if (error instanceof BudgetExceededError) {
-      log("daily_budget_exceeded");
-      return fail("DAILY_LIMIT", 429);
+    if (error instanceof LimitExceededError) {
+      log(`limit:${error.code}`);
+      return fail(error.code, 429);
     }
     const code = error instanceof PlaceCountAiError ? error.code : "unknown";
     log(`ai_error:${code}`);

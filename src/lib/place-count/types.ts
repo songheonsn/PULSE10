@@ -1,10 +1,14 @@
 /**
  * F-06 장소 수 판단 요약의 형태와 상한 (브라우저·서버 공용).
  * 요약을 만드는 쪽(summary.ts)과 서버 검증(validate.ts)이 같은 정의를 쓴다.
+ *
+ * 여행 일수·담은 장소 수에는 기능 명세상 상한이 없다. 그래서 개수(…_count, totals)는 항상 정확히 보내고,
+ * 세부 목록(categories·days·unscheduled)만 아래 상한까지 잘라 보낸다. 요약 크기는 여행 크기와 관계없이
+ * MAX_BODY_BYTES 안에 들어온다.
  */
 
 /** 요약 형식 버전. 형식을 바꾸면 올리고 서버 검증도 함께 고친다. */
-export const SUMMARY_VERSION = 1;
+export const SUMMARY_VERSION = 2;
 
 /** 장소 하나의 운영시간 정보 상태 */
 export type HoursInfo = "unknown" | "known";
@@ -39,6 +43,16 @@ export interface UnscheduledPlaceSummary {
   hours_constraint: HoursConstraint;
 }
 
+/** 여행 전체 합계. 날짜 세부 목록을 잘라도 정확하다. */
+export interface PlaceCountTotals {
+  stay_minutes: number;
+  travel_minutes: number;
+  wait_minutes: number;
+  free_minutes: number;
+  /** 방문이 없는 날 수 */
+  empty_days: number;
+}
+
 export interface PlaceCountSummary {
   version: typeof SUMMARY_VERSION;
   /** 출발일과 마지막 날을 포함한 여행 일수 */
@@ -58,19 +72,27 @@ export interface PlaceCountSummary {
   long_stay_count: number;
   /** 운영시간 정보가 없는 담은 장소 수 */
   hours_unknown_count: number;
-  /** 분류별 담은 장소 수 (많은 순) */
+  totals: PlaceCountTotals;
+  /** 분류별 담은 장소 수 (많은 순). 종류가 많으면 나머지를 "기타"로 묶는다. */
   categories: { category: string; count: number }[];
+  /** 날짜별 세부. 앞에서부터 MAX_DAY_DETAILS일까지만 */
   days: PlaceCountDaySummary[];
+  /** 미배치 장소 세부. 목록 순서로 MAX_UNSCHEDULED_DETAILS곳까지만 */
   unscheduled: UnscheduledPlaceSummary[];
 }
 
-/** 분류 문자열 상한. 서버 검증과 같은 값을 쓴다. */
+/** 분류 문자열 상한 (글자) */
 export const MAX_CATEGORY_LENGTH = 40;
-/** 서버가 받는 여행 일수 상한 */
-export const MAX_DAYS = 30;
-/** 서버가 받는 담은 장소 수 상한 */
-export const MAX_PLACES = 100;
-/** 서버가 받는 분류 종류 상한 */
+/** 분류 종류 상한. 넘으면 많은 순으로 (상한 - 1)개를 남기고 나머지를 "기타"로 묶는다. */
 export const MAX_CATEGORIES = 30;
-/** 서버가 받는 요청 본문 바이트 상한 */
+/** 날짜별 세부 상한 */
+export const MAX_DAY_DETAILS = 31;
+/** 미배치 장소 세부 상한 */
+export const MAX_UNSCHEDULED_DETAILS = 30;
+/** 개수 검증용 넉넉한 상한 (명세상 제한은 아니다) */
+export const MAX_DAYS = 3660;
+export const MAX_PLACES = 10_000;
+/** 서버가 받는 요청 본문 바이트 상한. 세부 목록 상한 기준 최대 요약보다 크게 잡는다. */
 export const MAX_BODY_BYTES = 16 * 1024;
+/** 분류를 묶을 때 쓰는 이름 */
+export const OTHER_CATEGORY = "기타";

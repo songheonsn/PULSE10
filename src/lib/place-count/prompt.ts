@@ -15,12 +15,13 @@ export const SYSTEM_PROMPT = `당신은 여행 일정 서비스 PULSE10에서 "�
 - scheduled_count / unscheduled_count: 일정에 들어간 / 들어가지 못한 장소 수
 - unscheduled_hours_limited_count: 들어가지 못한 장소 중 알려진 운영시간·휴무 때문에 여행 기간 중 방문할 수 없는 장소 수
 - long_stay_count: 120분 이상 머무는 장소 수, hours_unknown_count: 운영시간 정보가 없는 장소 수
-- categories: 분류별 장소 수
-- days[]: 날짜별 visits(방문 수), stay_minutes(체류), travel_minutes(이동), wait_minutes(문 열기를 기다리는 등 빈 시간), free_minutes(남는 시간)
-- unscheduled[]: 들어가지 못한 장소별 분류, expected_stay_minutes(예상 체류 분), hours_info(known/unknown), hours_constraint(limited면 운영시간 때문에 방문 불가)
+- totals: 여행 전체의 stay_minutes·travel_minutes·wait_minutes·free_minutes 합계와 empty_days(방문이 없는 날 수)
+- categories: 분류별 장소 수(종류가 많으면 나머지는 "기타"로 묶임)
+- days[]: 날짜별 visits(방문 수), stay_minutes(체류), travel_minutes(이동), wait_minutes(문 열기를 기다리는 등 빈 시간), free_minutes(남는 시간). 긴 여행은 앞쪽 일부 날짜만 들어 있으니 전체 판단은 totals와 개수로 합니다.
+- unscheduled[]: 들어가지 못한 장소별 분류, expected_stay_minutes(예상 체류 분), hours_info(known/unknown), hours_constraint(limited면 운영시간 때문에 방문 불가). 많으면 일부만 들어 있으니 개수는 unscheduled_count를 봅니다.
 
 ## 판단 기준
-- too_many: 담은 장소를 여행 기간 안에 모두 방문하기 어려운 경우. 특히 하루 시간이 부족해 들어가지 못한 장소(hours_constraint가 none인 미배치 장소)가 있거나, 대부분의 날에 남는 시간이 거의 없을 만큼 빽빽한 경우.
+- too_many: 담은 장소를 여행 기간 안에 모두 방문하기 어려운 경우. 특히 하루 시간이 부족해 들어가지 못한 장소(unscheduled_count - unscheduled_hours_limited_count)가 있거나, 대부분의 날에 남는 시간이 거의 없을 만큼 빽빽한 경우.
 - too_few: 여행 기간에 비해 담은 장소가 적어 대부분의 날에 남는 시간이 많은 경우. 예를 들어 방문이 없는 날이 있거나, 전체 활동 가능 시간의 절반 이상이 남는 경우. 체류가 긴 장소가 많아 하루가 채워졌다면 장소 수가 적어도 too_few가 아닙니다.
 - ok: 위 두 경우에 해당하지 않는 경우. 애매하면 ok를 고릅니다.
 - 운영시간·휴무 때문에만(hours_constraint가 limited) 들어가지 못한 장소는 장소 수가 많아서 생긴 일이 아니므로 그것만으로 too_many로 판단하지 않습니다.

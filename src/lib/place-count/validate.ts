@@ -1,8 +1,9 @@
 /**
  * F-06 서버 검증 (순수 함수).
  *
- * - parseSummary: 브라우저가 보낸 요약을 키·형식·범위까지 확인하고, 허용한 키만 정해진 순서로 다시 만든다.
+ * - parseSummary: 브라우저가 보낸 요약을 키·형식·범위·숫자 사이 관계까지 확인하고, 허용한 키만 정해진 순서로 다시 만든다.
  *   알 수 없는 키(프롬프트·모델 지정 등)는 무시하지 않고 요청 전체를 거절한다.
+ *   세부 목록은 상한(types.ts)까지만 받는다. 브라우저 요약(summary.ts)이 같은 상한으로 잘라 보낸다.
  * - parseAssessmentOutput: Claude 응답 JSON을 PlaceCountAssessment 규격으로 확인한다.
  *   규격·의미가 맞지 않으면 null을 돌려주고, 호출부는 ok/null로 처리한다.
  */
@@ -10,11 +11,14 @@ import type { PlaceCountAssessment } from "@/types";
 import {
   MAX_CATEGORIES,
   MAX_CATEGORY_LENGTH,
+  MAX_DAY_DETAILS,
   MAX_DAYS,
   MAX_PLACES,
+  MAX_UNSCHEDULED_DETAILS,
   SUMMARY_VERSION,
   type PlaceCountDaySummary,
   type PlaceCountSummary,
+  type PlaceCountTotals,
   type UnscheduledPlaceSummary,
 } from "./types";
 
@@ -52,12 +56,57 @@ const SUMMARY_KEYS = [
   "unscheduled_hours_limited_count",
   "long_stay_count",
   "hours_unknown_count",
+  "totals",
   "categories",
   "days",
   "unscheduled",
 ] as const;
+const TOTAL_KEYS = ["stay_minutes", "travel_minutes", "wait_minutes", "free_minutes", "empty_days"] as const;
 const DAY_KEYS = ["day_no", "visits", "stay_minutes", "travel_minutes", "wait_minutes", "free_minutes"] as const;
 const UNSCHEDULED_KEYS = ["category", "pinned", "expected_stay_minutes", "hours_info", "hours_constraint"] as const;
+
+function parseTotals(value: unknown, dayCount: number, window: number): PlaceCountTotals | null {
+  if (!isObj(value) || !hasExactKeys(value, TOTAL_KEYS)) return null;
+  const max = dayCount * window;
+  const stay = int(value.stay_minutes, 0, max);
+  const travel = int(value.travel_minutes, 0, max);
+  const wait = int(value.wait_minutes, 0, max);
+  const free = int(value.free_minutes, 0, max);
+  const empty = int(value.empty_days, 0, dayCount);
+  if (stay === null || travel === null || wait === null || free === null || empty === null) return null;
+  if (stay + travel + wait + free > max) return null;
+  return { stay_minutes: stay, travel_minutes: travel, wait_minutes: wait, free_minutes: free, empty_days: empty };
+}
+
+function parseDay(value: unknown, dayNo: number, window: number, listed: number): PlaceCountDaySummary | null {
+  if (!isObj(value) || !hasExactKeys(value, DAY_KEYS)) return null;
+  const no = int(value.day_no, dayNo, dayNo);
+  const visits = int(value.visits, 0, listed);
+  const stay = int(value.stay_minutes, 0, window);
+  const travel = int(value.travel_minutes, 0, window);
+  const wait = int(value.wait_minutes, 0, window);
+  const free = int(value.free_minutes, 0, window);
+  if (no === null || visits === null || stay === null || travel === null || wait === null || free === null) return null;
+  // 체류 + 이동 + 대기 + 여유는 하루 활동 가능 분을 넘지 않는다.
+  if (stay + travel + wait + free > window) return null;
+  return { day_no: no, visits, stay_minutes: stay, travel_minutes: travel, wait_minutes: wait, free_minutes: free };
+}
+
+function parseUnscheduled(value: unknown): UnscheduledPlaceSummary | null {
+  if (!isObj(value) || !hasExactKeys(value, UNSCHEDULED_KEYS)) return null;
+  const name = category(value.category);
+  const stay = int(value.expected_stay_minutes, 1, MINUTES_PER_DAY);
+  if (name === null || stay === null || typeof value.pinned !== "boolean") return null;
+  if (value.hours_info !== "known" && value.hours_info !== "unknown") return null;
+  if (value.hours_constraint !== "none" && value.hours_constraint !== "limited") return null;
+  return {
+    category: name,
+    pinned: value.pinned,
+    expected_stay_minutes: stay,
+    hours_info: value.hours_info,
+    hours_constraint: value.hours_constraint,
+  };
+}
 
 /** 요약을 검증해 정규화한 복사본을 돌려준다. 올바르지 않으면 null. */
 export function parseSummary(value: unknown): PlaceCountSummary | null {
@@ -74,10 +123,23 @@ export function parseSummary(value: unknown): PlaceCountSummary | null {
   const limited = int(value.unscheduled_hours_limited_count, 0, listed);
   const longStay = int(value.long_stay_count, 0, listed);
   const hoursUnknown = int(value.hours_unknown_count, 0, listed);
-  if ([pinned, scheduled, unscheduledCount, limited, longStay, hoursUnknown].includes(null)) return null;
-  if (scheduled! + unscheduledCount! !== listed) return null;
-  if (limited! > unscheduledCount! || longStay! > scheduled!) return null;
+  if (
+    pinned === null ||
+    scheduled === null ||
+    unscheduledCount === null ||
+    limited === null ||
+    longStay === null ||
+    hoursUnknown === null
+  ) {
+    return null;
+  }
+  if (scheduled + unscheduledCount !== listed) return null;
+  if (limited > unscheduledCount || longStay > scheduled) return null;
 
+  const totals = parseTotals(value.totals, dayCount, window);
+  if (!totals) return null;
+
+  // 분류: 상한까지, 합계는 담은 장소 수와 같다.
   if (!Array.isArray(value.categories) || value.categories.length === 0 || value.categories.length > MAX_CATEGORIES) {
     return null;
   }
@@ -90,62 +152,51 @@ export function parseSummary(value: unknown): PlaceCountSummary | null {
     categories.push({ category: name, count });
   }
   if (categories.reduce((sum, c) => sum + c.count, 0) !== listed) return null;
+  if (new Set(categories.map((c) => c.category)).size !== categories.length) return null;
 
-  if (!Array.isArray(value.days) || value.days.length !== dayCount) return null;
+  // 날짜: 앞에서부터 min(일수, 상한)일. 잘리지 않았으면 합계와 맞아야 한다.
+  const dayDetails = Math.min(dayCount, MAX_DAY_DETAILS);
+  if (!Array.isArray(value.days) || value.days.length !== dayDetails) return null;
   const days: PlaceCountDaySummary[] = [];
-  let visitTotal = 0;
   for (const [i, d] of value.days.entries()) {
-    if (!isObj(d) || !hasExactKeys(d, DAY_KEYS)) return null;
-    const dayNo = int(d.day_no, i + 1, i + 1);
-    const visits = int(d.visits, 0, listed);
-    const stay = int(d.stay_minutes, 0, window);
-    const travel = int(d.travel_minutes, 0, window);
-    const wait = int(d.wait_minutes, 0, window);
-    const free = int(d.free_minutes, 0, window);
-    if ([dayNo, visits, stay, travel, wait, free].includes(null)) return null;
-    if (stay! + travel! + wait! + free! > window) return null;
-    visitTotal += visits!;
-    days.push({
-      day_no: dayNo!,
-      visits: visits!,
-      stay_minutes: stay!,
-      travel_minutes: travel!,
-      wait_minutes: wait!,
-      free_minutes: free!,
-    });
+    const day = parseDay(d, i + 1, window, listed);
+    if (!day) return null;
+    days.push(day);
   }
-  if (visitTotal !== scheduled) return null;
+  const sum = (key: keyof Omit<PlaceCountDaySummary, "day_no">) => days.reduce((acc, d) => acc + d[key], 0);
+  const emptyInDetails = days.filter((d) => d.visits === 0).length;
+  if (dayDetails === dayCount) {
+    if (sum("visits") !== scheduled || sum("stay_minutes") !== totals.stay_minutes) return null;
+    if (sum("travel_minutes") !== totals.travel_minutes || sum("wait_minutes") !== totals.wait_minutes) return null;
+    if (emptyInDetails !== totals.empty_days) return null;
+  } else if (sum("visits") > scheduled || emptyInDetails > totals.empty_days) {
+    return null;
+  }
 
-  if (!Array.isArray(value.unscheduled) || value.unscheduled.length !== unscheduledCount) return null;
+  // 미배치 장소: 앞에서부터 min(미배치 수, 상한)곳. 잘리지 않았으면 제약 수와 맞아야 한다.
+  const unscheduledDetails = Math.min(unscheduledCount, MAX_UNSCHEDULED_DETAILS);
+  if (!Array.isArray(value.unscheduled) || value.unscheduled.length !== unscheduledDetails) return null;
   const unscheduled: UnscheduledPlaceSummary[] = [];
   for (const u of value.unscheduled) {
-    if (!isObj(u) || !hasExactKeys(u, UNSCHEDULED_KEYS)) return null;
-    const name = category(u.category);
-    const stay = int(u.expected_stay_minutes, 1, MINUTES_PER_DAY);
-    if (name === null || stay === null || typeof u.pinned !== "boolean") return null;
-    if (u.hours_info !== "known" && u.hours_info !== "unknown") return null;
-    if (u.hours_constraint !== "none" && u.hours_constraint !== "limited") return null;
-    unscheduled.push({
-      category: name,
-      pinned: u.pinned,
-      expected_stay_minutes: stay,
-      hours_info: u.hours_info,
-      hours_constraint: u.hours_constraint,
-    });
+    const item = parseUnscheduled(u);
+    if (!item) return null;
+    unscheduled.push(item);
   }
-  if (unscheduled.filter((u) => u.hours_constraint === "limited").length !== limited) return null;
+  const limitedInDetails = unscheduled.filter((u) => u.hours_constraint === "limited").length;
+  if (unscheduledDetails === unscheduledCount ? limitedInDetails !== limited : limitedInDetails > limited) return null;
 
   return {
     version: SUMMARY_VERSION,
     day_count: dayCount,
     day_window_minutes: window,
     listed_count: listed,
-    pinned_count: pinned!,
-    scheduled_count: scheduled!,
-    unscheduled_count: unscheduledCount!,
-    unscheduled_hours_limited_count: limited!,
-    long_stay_count: longStay!,
-    hours_unknown_count: hoursUnknown!,
+    pinned_count: pinned,
+    scheduled_count: scheduled,
+    unscheduled_count: unscheduledCount,
+    unscheduled_hours_limited_count: limited,
+    long_stay_count: longStay,
+    hours_unknown_count: hoursUnknown,
+    totals,
     categories,
     days,
     unscheduled,
