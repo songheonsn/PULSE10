@@ -212,7 +212,15 @@ export const devTravelLegProvider: TravelLegProvider = {
   },
 };
 
-const ACTIVE_PROVIDER: TravelLegProvider = remoteTravelLegProvider;
+/**
+ * 지금 쓸 제공자. 화면(브라우저)은 항상 서버 API다.
+ * 브라우저 밖(Node 단위 시험·서버 렌더링)에서는 상대 주소 /api/travel/legs를 부를 수 없으므로, 운영 빌드가 아니면
+ * 예전처럼 개발용 제공자를 쓴다. 이 경로의 값은 화면에 표시되지 않는다(동선 생성·수정은 브라우저에서만 호출된다).
+ */
+function activeProvider(): TravelLegProvider {
+  const outsideBrowser = typeof window === "undefined";
+  return outsideBrowser && process.env.NODE_ENV !== "production" ? devTravelLegProvider : remoteTravelLegProvider;
+}
 
 function checkDeparture(departure: string): void {
   if (!LOCAL_DATE_TIME.test(departure)) throw new TravelLegError("출발 일시는 YYYY-MM-DDTHH:MM 형식이어야 합니다.");
@@ -235,7 +243,7 @@ export async function getTravelLeg(
   from: LatLng,
   to: LatLng,
   departureLocalDateTime: string,
-  provider: TravelLegProvider = ACTIVE_PROVIDER,
+  provider: TravelLegProvider = activeProvider(),
 ): Promise<TravelLeg> {
   if (!isLatLng(from) || !isLatLng(to)) throw new TravelLegError("출발지나 목적지 좌표가 올바르지 않습니다.");
   checkDeparture(departureLocalDateTime);
@@ -247,7 +255,7 @@ export async function getTravelLegs(
   points: LatLng[],
   pairs: [number, number][],
   departureLocalDateTime: string,
-  provider: TravelLegProvider = ACTIVE_PROVIDER,
+  provider: TravelLegProvider = activeProvider(),
 ): Promise<(TravelLeg | null)[]> {
   if (!points.every(isLatLng)) throw new TravelLegError("좌표가 올바르지 않습니다.");
   checkDeparture(departureLocalDateTime);

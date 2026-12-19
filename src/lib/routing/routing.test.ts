@@ -135,3 +135,13 @@ describe("브라우저 제공자 (서버 응답 처리)", () => {
     assert.equal(upstream.log.requests["/v1/future/directions"], 1);
   });
 });
+
+describe("기본 제공자", () => {
+  test("브라우저 밖(Node 시험)에서는 서버 API 대신 개발용 제공자로 계산된다(화면 표시 없음)", async () => {
+    assert.equal(typeof window, "undefined");
+    const leg = await getTravelLeg(BUSAN, { lat: 35.17, lng: 129.13 }, "2026-12-21T11:00");
+    assert.ok(leg.travel_minutes > 0);
+    assert.deepEqual(await getTravelLegs([BUSAN, PARIS], [[0, 1]], "2026-12-21T11:00").then((l) => l.length), 1);
+  });
+});
+
