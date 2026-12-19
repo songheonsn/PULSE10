@@ -10,13 +10,17 @@
  *
  * 알고리즘 (시간 제약이 있는 다중 경로 오리엔티어링 문제를 휴리스틱으로 푼다. 난수를 쓰지 않아 같은 입력이면 같은 결과)
  * 1. 장소별 체류 분(분류 기본값, 운영시간이 짧으면 줄임)과 배치 가능한 날짜를 구한다. 갈 수 있는 날이 없는 핀은 즉시 실패.
- * 2. 장소 사이 이동 분 행렬을 getTravelLeg로 만든다.
+ * 2. 장소 사이 이동 분 행렬을 만든다. 실제 API 호출을 줄이기 위해 장소마다 가까운 4곳(후보 구간)만 일괄 조회하고
+ *    (getTravelLegs, 방향 없이 한 번), 나머지는 조회 값으로 맞춘 "분 = a + b × 직선 km"로 순서 비교에만 쓴다
+ *    (@/lib/routing/planning-matrix). 일괄 조회 함수가 없으면 예전처럼 모든 방향을 getTravelLeg로 조회한다.
  * 3. 핀 배치: 서로 먼 핀부터 빈 날에 하나씩 씨앗으로 놓고(k-center), 남은 핀은 regret 삽입으로 넣는다.
  *    실패하면 제약이 큰 핀부터 최소 비용 삽입으로 다시 시도한다. 그래도 남는 핀이 있으면 NO_FEASIBLE_ROUTE.
  * 4. 나머지 장소를 regret 삽입으로 넣는다(갈 수 있는 날이 적은 장소를 먼저, 동선이 가장 적게 늘어나는 날·위치에).
  *    빈 날에 기존 배치와 먼 장소를 씨앗으로 먼저 놓는 배치와 씨앗 없는 배치를 함께 만들어 5단계 후 더 나은 쪽을 고른다.
  * 5. 개선: 날짜 안 순서 바꾸기(or-opt·2-opt), 날짜 사이 옮기기·맞바꾸기로 이동·대기 시간을 줄이고,
  *    줄어든 시간에 빠진 장소를 다시 넣는다. 핀이 아닌 장소 하나를 빼서 빠진 장소 둘 이상을 넣을 수 있으면 바꾼다.
+ * 5-1. 검증: 고른 순서에 실제로 조회하지 않은 방향의 구간이 있으면 그 구간만 조회해 행렬을 고치고 3~5단계를 다시 한다
+ *    (최대 MAX_VERIFY_ROUNDS번). 같은 입력이면 같은 결과가 나오므로 고른 순서의 모든 구간이 실제 값으로 비교된다.
  * 6. 확정: 날짜별로 실제 출발 시각을 넣어 getTravelLeg를 다시 부르고 도착 시각을 계산한다.
  *    (실제 제공자는 출발 시각에 따라 값이 달라질 수 있다) 맞지 않게 된 핀이 아닌 장소는 뺀다.
  *
@@ -26,7 +30,8 @@
 import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
 import { earliestFittingArrive, toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
 import { createUuid, toIsoTimestamp } from "@/lib/trip-draft";
-import { assertTravelLeg, TravelLegError, type GetTravelLeg } from "@/lib/routing/travel-leg";
+import { assertTravelLeg, TravelLegError, type GetTravelLeg, type GetTravelLegs } from "@/lib/routing/travel-leg";
+import { buildPlanningMatrix, legKey, selectCandidatePairs, type MeasuredLegs } from "@/lib/routing/planning-matrix";
 import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, TripPlace } from "@/types";
 
 const RETRY_HINT = "핀이나 장소를 바꾼 뒤 다시 시도해 주세요.";
@@ -42,6 +47,8 @@ const EPS = 1e-6;
 export const MIN_STAY_MINUTES = 30;
 /** 개선 단계 반복 상한. 장소가 많아도 계산이 길어지지 않게 한다. */
 const MAX_IMPROVE_ROUNDS = 6;
+/** 고른 순서를 실제 조회 값으로 검증하며 다시 계획하는 최대 횟수 */
+export const MAX_VERIFY_ROUNDS = 3;
 
 /** 분류별 기본 체류 분. 지도 API에 체류 정보가 없어 분류 이름의 키워드로 정한다. */
 const STAY_RULES: { pattern: RegExp; minutes: number }[] = [
@@ -58,8 +65,10 @@ export function defaultStayMinutes(category: string): number {
 }
 
 export interface PlanItineraryOptions {
-  /** 구간 이동 조회 (화면 연동에서는 공통 getTravelLeg) */
+  /** 구간 이동 조회 (화면 연동에서는 공통 getTravelLeg). 확정 단계에서 실제 출발 시각으로 부른다. */
   travelLeg: GetTravelLeg;
+  /** 여러 구간 일괄 조회(계획 단계, 화면 연동에서는 공통 getTravelLegs). 없으면 모든 방향을 travelLeg로 조회한다. */
+  travelLegs?: GetTravelLegs;
   /** 계산 시각(last_routed_at). 생략하면 현재 시각 */
   now?: Date;
 }
@@ -115,22 +124,66 @@ function buildNodes(draft: TripDraft, dayCount: number): Node[] {
     });
 }
 
-/** 이동 분 행렬. 실제 제공자 연동 시 행렬 API로 바꾸면 호출 수를 줄일 수 있다. */
-async function buildTravelMatrix(nodes: Node[], departure: string, travelLeg: GetTravelLeg): Promise<number[][]> {
-  const matrix = nodes.map(() => nodes.map(() => 0));
+/** 계획용 이동 분 행렬과, 고른 순서를 검증할 때 쓸 조회 상태 */
+interface TravelMatrix {
+  minutes: number[][];
+  /** i→j 방향을 실제로 조회했는지. 모든 방향 조회(예전 방식)면 모두 true */
+  measured: boolean[][];
+  /** 측정하지 않은 방향 구간을 조회해 행렬을 고친다. 고친 구간이 있으면 true */
+  refine(pairs: [number, number][]): Promise<boolean>;
+}
+
+const pointOf = (node: Node) => ({ lat: node.place.lat, lng: node.place.lng });
+
+/** 일괄 조회가 있으면 후보 구간만 조회한 행렬, 없으면 모든 방향을 조회한 행렬 */
+async function buildTravelMatrix(
+  nodes: Node[],
+  departure: string,
+  travelLeg: GetTravelLeg,
+  travelLegs: GetTravelLegs | undefined,
+): Promise<TravelMatrix> {
+  const points = nodes.map(pointOf);
+  if (!travelLegs) return buildFullMatrix(nodes, departure, travelLeg);
+
+  const measuredLegs: MeasuredLegs = new Map();
+  const fetchPairs = async (pairs: [number, number][]) => {
+    const legs = await travelLegs(points, pairs, departure);
+    if (!Array.isArray(legs) || legs.length !== pairs.length) throw new TravelLegError("이동 정보 응답 형식이 다릅니다.");
+    pairs.forEach(([i, j], k) => {
+      const leg = legs[k];
+      measuredLegs.set(legKey(i, j), leg === null ? null : assertTravelLeg(leg).travel_minutes);
+    });
+  };
+  await fetchPairs(selectCandidatePairs(points));
+  const matrix: TravelMatrix = {
+    ...buildPlanningMatrix(points, measuredLegs),
+    async refine(pairs) {
+      const missing = pairs.filter(([i, j]) => !measuredLegs.has(legKey(i, j)));
+      if (missing.length === 0) return false;
+      await fetchPairs(missing);
+      Object.assign(matrix, buildPlanningMatrix(points, measuredLegs));
+      return true;
+    },
+  };
+  return matrix;
+}
+
+/** 예전 방식: 모든 방향 N×(N-1) 구간을 travelLeg로 조회한다(일괄 조회가 없는 시험·개발용) */
+async function buildFullMatrix(nodes: Node[], departure: string, travelLeg: GetTravelLeg): Promise<TravelMatrix> {
+  const minutes = nodes.map(() => nodes.map(() => 0));
   const jobs: Promise<void>[] = [];
   nodes.forEach((from, i) =>
     nodes.forEach((to, j) => {
       if (i === j) return;
       jobs.push(
         fetchLeg(travelLeg, from.place, to.place, departure).then((leg) => {
-          matrix[i][j] = leg.travel_minutes;
+          minutes[i][j] = leg.travel_minutes;
         }),
       );
     }),
   );
   await Promise.all(jobs);
-  return matrix;
+  return { minutes, measured: nodes.map(() => nodes.map(() => true)), refine: async () => false };
 }
 
 async function fetchLeg(travelLeg: GetTravelLeg, from: Place, to: Place, departure: string): Promise<TravelLeg> {
@@ -517,6 +570,30 @@ async function finalizeDay(
 }
 
 /**
+ * 3~5단계: 핀 배치 → 나머지 장소 배치 → 개선. 같은 행렬이면 항상 같은 결과다.
+ * 핀을 모두 넣지 못하면 빠진 핀 목록을 돌려준다.
+ */
+function planRoutes(trip: Trip, nodes: Node[], matrix: number[][], dayCount: number): RoutePlanner | Node[] {
+  const pinned = placePins(trip, nodes, matrix, dayCount);
+  if (Array.isArray(pinned)) return pinned;
+  const others = nodes.flatMap((n, i) => (!n.pinned && n.days.length > 0 ? [i] : []));
+  // 빈 날에 씨앗을 두고 시작하는 배치(날짜를 고르게 씀)와 씨앗 없이 regret 삽입만 하는 배치(가까운 곳을 모음)를
+  // 모두 만들어 개선한 뒤, 장소가 더 많고 비용이 더 적은 쪽을 쓴다.
+  return [true, false]
+    .map((seed) => {
+      const candidate = pinned.clone();
+      if (seed) candidate.seedEmptyDays(others);
+      candidate.regretInsert(others);
+      improve(candidate, others);
+      return candidate;
+    })
+    .reduce((best, c) => {
+      const diff = c.placed().size - best.placed().size;
+      return diff > 0 || (diff === 0 && c.totalCost() < best.totalCost() - EPS) ? c : best;
+    });
+}
+
+/**
  * 동선 계산 본체. 성공하면 itinerary_items 전체와 last_routed_at을 바꾼 초안을 돌려준다.
  * 장소 수 상태(F-06)는 여기서 정하지 않고 ok/null로 초기화한다(이전 배너를 이어 붙이지 않는다).
  * 이동 조회 실패는 TravelLegError를 그대로 던진다. 호출부가 ROUTING_UNAVAILABLE로 바꾼다.
@@ -547,29 +624,31 @@ export async function planItinerary(draft: TripDraft, options: PlanItineraryOpti
     nodes,
     `${trip.start_date}T${trip.day_start_time}`,
     options.travelLeg,
+    options.travelLegs,
   );
 
-  const pinned = placePins(trip, nodes, matrix, dayCount);
-  if (Array.isArray(pinned)) {
+  // 계획 → 고른 순서에 측정하지 않은 구간이 있으면 조회해 행렬을 고치고 다시 계획한다.
+  let planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
+  for (let round = 0; round < MAX_VERIFY_ROUNDS && !Array.isArray(planned); round++) {
+    const routes = planned.routes;
+    const unmeasured = routes.flatMap((route) =>
+      route.slice(1).flatMap((j, k): [number, number][] => (matrix.measured[route[k]][j] ? [] : [[route[k], j]])),
+    );
+    if (!(await matrix.refine(unmeasured))) break;
+    planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
+  }
+  if (Array.isArray(planned)) {
+    // 핀을 못 넣은 이유가 조회하지 않은 구간의 어림값일 수 있으므로, 핀 사이 모든 방향을 조회해 한 번 더 계획한다.
+    const pins = nodes.flatMap((n, i) => (n.pinned ? [i] : []));
+    const pinPairs = pins.flatMap((i) => pins.flatMap((j): [number, number][] => (i !== j && !matrix.measured[i][j] ? [[i, j]] : [])));
+    if (await matrix.refine(pinPairs)) planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
+  }
+  if (Array.isArray(planned)) {
     return noRoute(
-      `핀 장소 ${pinned.length}곳(${describe(pinned)})을 하루 시간(${trip.day_start_time}~${trip.day_end_time})과 운영시간 안에 모두 넣을 수 없어요. ${RETRY_HINT}`,
+      `핀 장소 ${planned.length}곳(${describe(planned)})을 하루 시간(${trip.day_start_time}~${trip.day_end_time})과 운영시간 안에 모두 넣을 수 없어요. ${RETRY_HINT}`,
     );
   }
-  const others = nodes.flatMap((n, i) => (!n.pinned && n.days.length > 0 ? [i] : []));
-  // 빈 날에 씨앗을 두고 시작하는 배치(날짜를 고르게 씀)와 씨앗 없이 regret 삽입만 하는 배치(가까운 곳을 모음)를
-  // 모두 만들어 개선한 뒤, 장소가 더 많고 비용이 더 적은 쪽을 쓴다.
-  const planner = [true, false]
-    .map((seed) => {
-      const candidate = pinned.clone();
-      if (seed) candidate.seedEmptyDays(others);
-      candidate.regretInsert(others);
-      improve(candidate, others);
-      return candidate;
-    })
-    .reduce((best, c) => {
-      const diff = c.placed().size - best.placed().size;
-      return diff > 0 || (diff === 0 && c.totalCost() < best.totalCost() - EPS) ? c : best;
-    });
+  const planner = planned;
 
   let itinerary_items: ItineraryItem[];
   try {
