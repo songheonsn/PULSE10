@@ -19,15 +19,15 @@ import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
 import { PlaceCountBanner } from "@/components/trip/PlaceCountBanner";
 import { TripMap } from "@/components/trip/TripMap";
-import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
+import { DRAFT_KEY, parseDraft, subscribeCurrentDraft } from "@/lib/draft-store";
 import { getDayMarkers } from "@/lib/map";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
 import type { TripDraft } from "@/types";
 import styles from "./EditResult.module.css";
 
-// sessionStorage는 탭 안에서 변경 이벤트가 없으므로 화면을 열 때 한 번 읽는다(S2와 같은 방식).
-const subscribe = () => () => {};
+// 초안 저장소가 바뀌면(늦게 도착한 장소 수 판단 F-06 등) 다시 그린다.
+const subscribe = subscribeCurrentDraft;
 const readDraftRaw = () => sessionStorage.getItem(DRAFT_KEY);
 const readOnServer = () => undefined;
 
