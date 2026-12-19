@@ -49,7 +49,7 @@ export function EditResultScreen({ source }: { source: EditSource | null }) {
       <main className="page">
         <div className="notice">
           <p>확인할 수정 결과가 없습니다.</p>
-          <Link href="/" className="primary-button">
+          <Link href={TRIP_REVIEW_PATH} className="primary-button">
             일정 확인으로 가기
           </Link>
         </div>

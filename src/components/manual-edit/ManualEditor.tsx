@@ -9,7 +9,8 @@
  *
  * '수정 완료'는 현재 초안을 초안 저장소에 쓰고 S6(/trip/result?from=manual)으로 간다.
  * '← 일정 확인'은 S3(/)로 돌아간다. '수정 완료' 전의 변경은 저장소에 쓰지 않으므로, 바꾼 것이 있으면
- * 버리고 갈지 확인한다(S4와 같은 방식). 바꿨다가 원래대로 되돌렸으면 묻지 않는다. 계산 중에는 누를 수 없다.
+ * 버리고 갈지 확인한다(S4와 같은 방식). 바꿨다가 원래대로 되돌렸으면 묻지 않는다.
+ * 계산 중이거나 '수정 완료'로 S6에 가는 중에는 '← 일정 확인'·'수정 완료'·수정을 모두 막는다.
  */
 "use client";
 
@@ -43,8 +44,8 @@ function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
 }
 
 /**
- * 두 초안의 일정(itinerary_items)이 장소마다 같은 날짜·순서·도착 시각인지.
- * S5에서 바꿀 수 있는 것은 이 세 값뿐이므로, 바꿨다가 되돌린 경우는 변경이 없는 것으로 본다.
+ * 두 초안의 일정(itinerary_items)이 장소마다 같은 날짜·순서·도착 시각·체류·이동인지.
+ * 같은 시각으로 '적용'만 눌렀거나 바꿨다가 되돌려 일정이 그대로면 변경이 없는 것으로 본다.
  */
 function sameSchedule(a: TripDraft, b: TripDraft): boolean {
   if (a.itinerary_items.length !== b.itinerary_items.length) return false;
@@ -55,7 +56,10 @@ function sameSchedule(a: TripDraft, b: TripDraft): boolean {
       other !== undefined &&
       other.day_no === item.day_no &&
       other.seq === item.seq &&
-      other.arrive_time === item.arrive_time
+      other.arrive_time === item.arrive_time &&
+      other.stay_minutes === item.stay_minutes &&
+      other.travel_mode === item.travel_mode &&
+      other.travel_minutes === item.travel_minutes
     );
   });
 }
@@ -66,6 +70,10 @@ export function ManualEditor() {
   const [openedDraft, setOpenedDraft] = useState<TripDraft | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  // '수정 완료'로 초안 저장소에 쓰고 S6로 가는 중. 이때 돌아가거나 다시 수정하면 저장된 초안과 화면이 어긋난다.
+  const [leaving, setLeaving] = useState(false);
+  const leavingRef = useRef(false);
+  const busy = pending || leaving;
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const idPrefix = useId();
@@ -121,7 +129,7 @@ export function ManualEditor() {
   );
 
   async function runEdit(edit: ManualEdit, done: string, showDayNo?: number): Promise<boolean> {
-    if (!loaded || pendingRef.current) return false;
+    if (!loaded || pendingRef.current || leavingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
@@ -174,7 +182,7 @@ export function ManualEditor() {
   }
 
   function handleBack(event: React.MouseEvent<HTMLAnchorElement>) {
-    if (pendingRef.current) {
+    if (pendingRef.current || leavingRef.current) {
       event.preventDefault();
       return;
     }
@@ -188,7 +196,9 @@ export function ManualEditor() {
   }
 
   function finishEditing() {
-    if (!draft || pendingRef.current) return;
+    if (!draft || pendingRef.current || leavingRef.current) return;
+    leavingRef.current = true;
+    setLeaving(true);
     saveCurrentDraft(draft);
     router.push(resultPath("manual"));
   }
@@ -206,7 +216,7 @@ export function ManualEditor() {
     <main className="page">
       {loaded?.isSample && <p className="sample-note">샘플 데이터 · docs/examples/busan-trip.json</p>}
       <header className="trip-header">
-        <Link href={TRIP_REVIEW_PATH} className="back-link" aria-disabled={pending || undefined} onClick={handleBack}>
+        <Link href={TRIP_REVIEW_PATH} className="back-link" aria-disabled={busy || undefined} onClick={handleBack}>
           ← 일정 확인
         </Link>
         <p className="step-label">S5 · 동선 직접 수정</p>
@@ -245,7 +255,7 @@ export function ManualEditor() {
             trip={trip}
             day={selectedDay}
             days={days}
-            pending={pending}
+            pending={busy}
             onMove={moveItem}
             onTime={editTime}
             findDayTarget={findDayTarget}
@@ -259,7 +269,7 @@ export function ManualEditor() {
         </div>
       </section>
 
-      <button type="button" className={`primary-button ${styles.finish}`} disabled={pending} onClick={finishEditing}>
+      <button type="button" className={`primary-button ${styles.finish}`} disabled={busy} onClick={finishEditing}>
         수정 완료
       </button>
     </main>
