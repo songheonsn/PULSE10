@@ -2,7 +2,8 @@
  * 카카오 지도 JavaScript SDK 불러오기 (S6 F-15에서 사용).
  *
  * 앱 키는 NEXT_PUBLIC_KAKAO_MAP_JS_KEY(.env.example 참고)로만 받는다. 키를 코드나 저장소에 넣지 않는다.
- * 이 키는 브라우저 번들에 들어가므로 Kakao Developers의 플랫폼(Web) 도메인 제한으로 보호한다.
+ * 이 키는 브라우저 번들에 들어가므로 Kakao Developers의 도메인 제한으로 보호한다.
+ * (내 애플리케이션 > 앱 > 플랫폼 키 > JavaScript 키 > JavaScript SDK 도메인에 http://localhost:3000 등록)
  * SDK는 한 번만 불러오고, 여러 지도가 같은 Promise를 함께 쓴다. 실패하면 다음 호출에서 다시 시도한다.
  */
 
