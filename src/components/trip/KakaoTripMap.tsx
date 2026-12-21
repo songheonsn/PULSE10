@@ -5,7 +5,8 @@
  * - 마커 번호는 넘겨받은 label(S6은 seq). 핀은 --pin, 일반 마커는 --accent로 채운다.
  * - showRoute면 마커를 넘겨받은 순서대로 --accent 선으로 잇는다.
  * - 마커가 모두 보이도록 범위를 맞추고, 마커가 없으면 center(trips.city_lat·city_lng)에서 시작한다.
- * - 장소가 모여 이름표가 겹치면 앞 번호의 이름표만 남기고 나머지는 숨긴다(@/lib/map-labels). 확대하면 다시 보인다.
+ * - 장소가 모여 이름표가 겹치거나 다른 마커의 번호 원을 가리면 그 이름표를 숨긴다(@/lib/map-labels). 확대하면 다시 보인다.
+ * - 마커·연결선 정보는 화면 읽기용 figcaption에 두고 마커 DOM은 숨긴다. SDK의 확대·축소 버튼은 숨기지 않는다.
  *
  * 키(NEXT_PUBLIC_KAKAO_MAP_JS_KEY)가 없거나 SDK를 불러오지 못하면 기존 TripMap 좌표 배치도로 그린다.
  * 여행지(center)가 국내가 아니어도 좌표 배치도로 그린다. 해외는 카카오 지도 정보가 적고, Google 장소 데이터를
@@ -196,7 +197,9 @@ export function KakaoTripMap({
       <figcaption className="visually-hidden">
         {stableMarkers.length > 0 ? `${label}: ${routeText}` : `${label}: ${emptyMessage}`}
       </figcaption>
-      <div ref={containerRef} className="kakao-map-canvas" aria-hidden="true" />
+      {/* 캔버스는 숨기지 않는다. SDK의 확대·축소 버튼은 키보드 초점을 받으므로 화면 읽기 프로그램에도 보여야 한다.
+          마커·연결선 정보는 figcaption에 있으니 마커 DOM만 숨긴다(createMarkerElement). */}
+      <div ref={containerRef} className="kakao-map-canvas" />
       {status === "loading" && (
         <p className="kakao-map-status" aria-hidden="true">
           지도를 불러오는 중…
@@ -213,6 +216,8 @@ export function KakaoTripMap({
 function createMarkerElement(marker: MapMarker): HTMLElement {
   const root = document.createElement("div");
   root.className = "kakao-map-marker";
+  // 같은 내용이 figcaption에 있으므로 두 번 읽히지 않게 숨긴다. 마커는 초점을 받지 않는다.
+  root.setAttribute("aria-hidden", "true");
 
   const dot = document.createElement("span");
   dot.className = `kakao-map-dot${marker.pinned ? " is-pinned" : ""}${marker.dashed ? " is-dashed" : ""}`;
