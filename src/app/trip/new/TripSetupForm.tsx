@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { useDebouncedSearch } from "@/components/places/use-debounced-search";
 import { createCitySearchSession, resolveCity, searchCities, type CitySearchItem } from "@/lib/cities";
+import { createLatestRequest } from "@/lib/latest-request";
 import { getDeviceUserId, saveCurrentDraft } from "@/lib/draft-store";
 import { formatTripLength, getDayCount } from "@/lib/trip";
 import { createTripDraft, validateTripInput, type TripInputErrors } from "@/lib/trip-draft";
@@ -37,6 +38,8 @@ export default function TripSetupForm() {
   // Google 자동완성 세션: 여행지 하나를 고를 때까지 같은 토큰을 쓴다.
   const sessionToken = useRef<string | null>(null);
   const getSession = () => (sessionToken.current ??= createCitySearchSession());
+  // 좌표 조회 요청 번호. 검색어를 바꾸거나 다른 여행지를 고르면 바뀌어, 늦게 온 이전 응답을 버린다.
+  const [citySelection] = useState(createLatestRequest);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   // 빈 칸·0 입력도 그대로 받아 오류를 보여주기 위해 문자열로 둔다.
@@ -58,9 +61,12 @@ export default function TripSetupForm() {
 
   async function selectCity(item: CitySearchItem) {
     if (isResolving) return;
+    const ticket = citySelection.begin();
     setResolving({ id: item.id });
     try {
       const next = await resolveCity(item, getSession());
+      // 기다리는 동안 검색어를 바꾸거나 다른 여행지를 골랐으면 이 응답은 버린다.
+      if (!citySelection.isCurrent(ticket)) return;
       setCity(next);
       setCityQuery(next.name);
       setCityDescription(item.description);
@@ -68,6 +74,7 @@ export default function TripSetupForm() {
       sessionToken.current = null; // 고른 뒤에는 새 세션
       touch("city");
     } catch (error) {
+      if (!citySelection.isCurrent(ticket)) return;
       setResolving({ error: error instanceof Error ? error.message : "여행지를 불러오지 못했습니다. 다시 골라 주세요." });
     }
   }
@@ -111,6 +118,7 @@ export default function TripSetupForm() {
           aria-invalid={Boolean(shownError("city"))}
           aria-describedby={`${ids}-city-msg`}
           onChange={(e) => {
+            citySelection.invalidate();
             setCityQuery(e.target.value);
             setCity(null);
             setCityDescription("");
