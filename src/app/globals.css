@@ -407,6 +407,11 @@ section h2 {
   font-weight: 600;
 }
 
+/* 다른 이름표나 마커 번호를 가리는 이름표 (KakaoTripMap이 지도가 멈출 때마다 정한다) */
+.kakao-map-name.is-hidden {
+  visibility: hidden;
+}
+
 /* S3 → S4 연결: 제목 줄 오른쪽의 여행 편집 버튼 */
 .trip-title-row {
   display: flex;

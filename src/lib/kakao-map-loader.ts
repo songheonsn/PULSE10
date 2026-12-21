@@ -1,5 +1,5 @@
 /**
- * 카카오 지도 JavaScript SDK 불러오기 (S6 F-15에서 사용).
+ * 카카오 지도 JavaScript SDK 불러오기 (S3 F-08, S4 F-11, S6 F-15에서 사용).
  *
  * 앱 키는 NEXT_PUBLIC_KAKAO_MAP_JS_KEY(.env.example 참고)로만 받는다. 키를 코드나 저장소에 넣지 않는다.
  * 이 키는 브라우저 번들에 들어가므로 Kakao Developers의 도메인 제한으로 보호한다.
@@ -17,12 +17,23 @@ export interface KakaoLatLngBounds {
   extend(latlng: KakaoLatLng): void;
 }
 
+export interface KakaoPoint {
+  x: number;
+  y: number;
+}
+
+export interface KakaoProjection {
+  /** 좌표를 지도 영역 안의 화면 위치(px)로 바꾼다. */
+  containerPointFromCoords(latlng: KakaoLatLng): KakaoPoint;
+}
+
 export interface KakaoMap {
   setCenter(latlng: KakaoLatLng): void;
   setLevel(level: number): void;
   setBounds(bounds: KakaoLatLngBounds, top?: number, right?: number, bottom?: number, left?: number): void;
   relayout(): void;
   addControl(control: unknown, position: number): void;
+  getProjection(): KakaoProjection;
 }
 
 export interface KakaoOverlay {
@@ -54,6 +65,10 @@ export interface KakaoMaps {
   }) => KakaoOverlay;
   ZoomControl: new () => unknown;
   ControlPosition: { RIGHT: number };
+  event: {
+    addListener(target: KakaoMap, type: "idle", handler: () => void): void;
+    removeListener(target: KakaoMap, type: "idle", handler: () => void): void;
+  };
 }
 
 declare global {
