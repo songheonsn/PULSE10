@@ -1,7 +1,9 @@
 /**
  * 하루 타임라인 (S3·S6 공통). 표시 규칙은 docs/design.md "타임라인"을 따른다.
  * 입력은 groupByDay(draft)가 만든 DaySchedule 한 개다.
+ * 방문 없는 날은 '이날은 일정이 없어요'를 보여 주고, 화면별 다음 행동(S3의 [장소 추가·삭제])은 emptyAction으로 받는다.
  */
+import type { ReactNode } from "react";
 import type { DaySchedule } from "@/lib/trip";
 import { TRAVEL_MODE_LABEL } from "@/lib/trip";
 
@@ -9,11 +11,18 @@ interface DayTimelineProps {
   day: DaySchedule;
   /** `다시 계산됨` 표시 여부. 수동 수정 결과를 보여주는 S5·S6에서 켠다. */
   showRecalculated?: boolean;
+  /** 방문 없는 날 안내 아래에 둘 버튼. S3은 [장소 추가·삭제], S6은 두지 않는다(docs/design.md "States"). */
+  emptyAction?: ReactNode;
 }
 
-export function DayTimeline({ day, showRecalculated = false }: DayTimelineProps) {
+export function DayTimeline({ day, showRecalculated = false, emptyAction }: DayTimelineProps) {
   if (day.entries.length === 0) {
-    return <p className="empty">이 날은 배치된 장소가 없습니다.</p>;
+    return (
+      <div className="day-empty">
+        <p className="empty">이날은 일정이 없어요</p>
+        {emptyAction}
+      </div>
+    );
   }
 
   return (

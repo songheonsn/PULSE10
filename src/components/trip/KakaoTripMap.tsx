@@ -46,7 +46,7 @@ export function KakaoTripMap({
   center,
   showRoute = false,
   label,
-  emptyMessage = "표시할 장소가 없습니다.",
+  emptyMessage = "표시할 장소가 없어요.",
 }: KakaoTripMapProps) {
   // 해외 여행지는 키가 없을 때처럼 SDK를 요청하지 않는다. Google 지도 컴포넌트가 생기면 그쪽으로 바꾼다.
   const appKey = isInSouthKorea(center) ? getKakaoMapKey() : "";
