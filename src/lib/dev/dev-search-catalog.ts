@@ -5,6 +5,7 @@
  * 좌표는 대략값이다. 부산 샘플 장소의 운영시간은 샘플(docs/examples/busan-trip.json)의 가정값이며, 나머지는 운영시간 정보 없음(null)이다.
  * provider_place_id는 실제 제공자 ID와 겹치지 않도록 "sample-"·"dev-"로 시작한다.
  */
+import "server-only";
 import type { CitySelection, Place } from "@/types";
 import { busanSample } from "../sample";
 import { toIsoTimestamp } from "../trip-draft";

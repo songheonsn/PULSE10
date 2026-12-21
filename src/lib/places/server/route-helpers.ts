@@ -2,6 +2,7 @@
  * 검색 API 라우트 공통 처리. 서버 전용.
  * 출처 확인 → 호출량 제한 → 처리 → 오류를 SearchFailure로 바꿔 응답한다. 응답은 브라우저·중간 캐시에 남기지 않는다.
  */
+import "server-only";
 import type { SearchErrorCode, SearchFailure } from "../types";
 import { SearchError } from "./providers";
 import { clientIp, trustedProxyHopsFromEnv } from "@/lib/server/client-ip";

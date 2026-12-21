@@ -5,6 +5,7 @@
  *   (@/lib/server/client-ip, PLACE_COUNT_TRUSTED_PROXY_HOPS). X-Forwarded-For 첫 값은 위조할 수 있어 믿지 않는다.
  * - 응답 캐시와 진행 중 요청 합치기: 같은 검색을 짧은 시간에 여러 번 해도 지도 API는 한 번만 부른다.
  */
+import "server-only";
 
 /** 다른 사이트에서 온 요청이면 true. 같은 출처 fetch와 주소창·curl 직접 호출은 허용한다. */
 export function isCrossSiteRequest(request: Request): boolean {

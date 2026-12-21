@@ -5,6 +5,7 @@
  * - 같은 검색은 10분 동안 캐시하고, 동시에 들어온 같은 검색은 한 번만 부른다.
  * - 개발용 목록은 PLACE_SEARCH_PROVIDER=dev를 명시했을 때만 쓴다. 키가 없다고 몰래 개발용 목록으로 바꾸지 않는다.
  */
+import "server-only";
 import type { CitySelection, Place } from "@/types";
 import { searchDevCities, searchDevPlaces } from "../../dev/dev-search-catalog";
 import { selectPlaceProvider } from "../region";

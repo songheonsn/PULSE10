@@ -5,6 +5,7 @@
  * - provider_place_id에는 지도 API의 식별자를 그대로 둔다.
  * - 운영시간은 제공자가 준 값만 변환한다. 카카오 키워드 검색 응답에는 운영시간이 없으므로 null이다.
  */
+import "server-only";
 import { createHash } from "node:crypto";
 import type { CitySelection, IsoTimestamp, Place, Uuid } from "@/types";
 import { fromGoogleOpeningHours, type GoogleOpeningHours } from "../opening-hours";

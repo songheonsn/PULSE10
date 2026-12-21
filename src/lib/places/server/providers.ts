@@ -12,6 +12,7 @@
  *   같은 세션 토큰으로 묶어 세션 요금으로 청구된다. 자동완성은 좌표를 주지 않아 선택한 뒤 상세를 부른다.
  * - Google 구버전 Places API·Geocoding API는 현재 키에서 쓸 수 없어 사용하지 않는다.
  */
+import "server-only";
 import type { CitySelection, IsoTimestamp, Place } from "@/types";
 import { searchBoundsAround } from "../region";
 import type { CitySearchItem, SearchErrorCode } from "../types";
