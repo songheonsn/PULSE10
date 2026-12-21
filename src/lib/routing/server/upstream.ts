@@ -1,7 +1,10 @@
 /**
  * 외부 이동 API 호출 공통 부분. 서버 전용.
- * - 호출 전에 과금 단위를 예산에서 뺀다(넘으면 RATE_LIMITED, 외부 API를 부르지 않는다).
- * - 동시 요청 수를 제한하고, 시간 초과를 건다.
+ * - 동시 요청 수 자리를 얻은 뒤, 보내기 직전에 과금 단위를 예산에서 뺀다(넘으면 RATE_LIMITED, 외부 API를 부르지 않는다).
+ *   대기열에서 기다리는 호출은 아직 예산을 쓰지 않는다.
+ * - ctx.signal이 중단되면(같은 요청의 다른 호출이 실패) 아직 시작하지 않은 호출은 예산을 쓰지도, 보내지도 않는다.
+ *   보내는 중인 호출도 함께 끊는다.
+ * - 시간 초과를 건다.
  * - HTTP 오류를 TravelServiceError로 바꾼다. 키 값은 오류 메시지에 넣지 않는다.
  */
 import type { TravelErrorCode } from "../types";
@@ -25,11 +28,26 @@ export interface UpstreamContext {
   /** 실제로 보낸 HTTP 요청을 센다 */
   countRequest(): void;
   timeoutMs: number;
+  /** 중단되면 아직 시작하지 않은 호출을 건너뛴다 (resolveLegs가 요청 하나마다 만든다) */
+  signal?: AbortSignal;
+  /**
+   * 호출이 실패하면 동시 실행 자리를 내놓기 전에 부른다. resolveLegs는 여기서 signal을 중단해,
+   * 실패한 호출이 비운 자리로 대기 중인 호출이 시작되지 않게 한다.
+   */
+  onFailure?: (error: unknown) => void;
+}
+
+/** 같은 요청의 다른 호출이 실패해 건너뛴 호출. 요청 전체 오류는 처음 실패한 호출의 것이다 */
+export class SkippedCallError extends Error {
+  constructor() {
+    super("같은 요청의 다른 이동 조회가 실패해 이 조회는 보내지 않았어요.");
+    this.name = "SkippedCallError";
+  }
 }
 
 export const LIMIT_MESSAGE = "이동시간 조회 사용량 한도에 도달했어요. 잠시 후 다시 시도해 주세요.";
 
-/** 예산을 쓰고 요청을 보낸 뒤 JSON을 돌려준다. HTTP 오류는 TravelServiceError */
+/** 동시 실행 자리를 얻고, 예산을 쓰고, 요청을 보낸 뒤 JSON을 돌려준다. HTTP 오류는 TravelServiceError */
 export async function requestJson(
   ctx: UpstreamContext,
   provider: "kakao" | "google",
@@ -37,26 +55,49 @@ export async function requestJson(
   url: string,
   init: RequestInit,
 ): Promise<unknown> {
-  if (!ctx.charge(units)) throw new TravelServiceError("RATE_LIMITED", LIMIT_MESSAGE);
+  if (ctx.signal?.aborted) throw new SkippedCallError();
   return ctx.semaphore.run(async () => {
-    ctx.countRequest();
-    let response: Response;
     try {
-      response = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(ctx.timeoutMs), cache: "no-store" });
+      return await send(ctx, provider, units, url, init);
     } catch (error) {
-      throw new TravelServiceError("PROVIDER_ERROR", `${label(provider)} 응답이 없어요.`, { cause: error });
+      if (!(error instanceof SkippedCallError)) ctx.onFailure?.(error);
+      throw error;
     }
-    const body: unknown = await response.json().catch(() => null);
-    if (response.ok) return body;
-    if (response.status === 401 || response.status === 403) {
-      throw new TravelServiceError(
-        "NOT_CONFIGURED",
-        `${label(provider)} 키에 이 API 사용 권한이 없어요(HTTP ${response.status}). 콘솔에서 API 사용 설정과 키 제한을 확인해 주세요.`,
-      );
-    }
-    if (response.status === 429) throw new TravelServiceError("RATE_LIMITED", `${label(provider)} 호출 한도를 넘었어요.`);
-    throw new TravelServiceError("PROVIDER_ERROR", `${label(provider)} 오류(HTTP ${response.status})`, { cause: body });
   });
+}
+
+async function send(
+  ctx: UpstreamContext,
+  provider: "kakao" | "google",
+  units: number,
+  url: string,
+  init: RequestInit,
+): Promise<unknown> {
+  if (ctx.signal?.aborted) throw new SkippedCallError();
+  if (!ctx.charge(units)) throw new TravelServiceError("RATE_LIMITED", LIMIT_MESSAGE);
+  ctx.countRequest();
+  const timeout = AbortSignal.timeout(ctx.timeoutMs);
+  let response: Response;
+  try {
+    response = await ctx.fetch(url, {
+      ...init,
+      signal: ctx.signal ? AbortSignal.any([timeout, ctx.signal]) : timeout,
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (ctx.signal?.aborted) throw new SkippedCallError();
+    throw new TravelServiceError("PROVIDER_ERROR", `${label(provider)} 응답이 없어요.`, { cause: error });
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (response.ok) return body;
+  if (response.status === 401 || response.status === 403) {
+    throw new TravelServiceError(
+      "NOT_CONFIGURED",
+      `${label(provider)} 키에 이 API 사용 권한이 없어요(HTTP ${response.status}). 콘솔에서 API 사용 설정과 키 제한을 확인해 주세요.`,
+    );
+  }
+  if (response.status === 429) throw new TravelServiceError("RATE_LIMITED", `${label(provider)} 호출 한도를 넘었어요.`);
+  throw new TravelServiceError("PROVIDER_ERROR", `${label(provider)} 오류(HTTP ${response.status})`, { cause: body });
 }
 
 const label = (provider: "kakao" | "google") => (provider === "kakao" ? "카카오모빌리티" : "Google Routes");

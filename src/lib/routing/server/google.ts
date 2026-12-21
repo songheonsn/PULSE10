@@ -115,7 +115,39 @@ interface MatrixElement {
   destinationIndex?: number;
   duration?: string;
   condition?: string;
-  error?: { code?: number; message?: string };
+  /** 요소별 오류(google.rpc.Status). 정상이면 비어 있거나 code 0 (proto3 기본값 생략) */
+  status?: { code?: number; message?: string };
+}
+
+/** google.rpc.Code 중 따로 다루는 값 */
+const RPC_NOT_FOUND = 5;
+const RPC_PERMISSION_DENIED = 7;
+const RPC_RESOURCE_EXHAUSTED = 8;
+const RPC_UNAUTHENTICATED = 16;
+
+/**
+ * 행렬 요소 하나를 해석한다.
+ * - 경로 있음(condition ROUTE_EXISTS, status 정상): 분
+ * - 경로 없음(condition ROUTE_NOT_FOUND, status 정상 또는 NOT_FOUND): null
+ * - 그 밖의 요소 status 오류(인자 오류·권한·할당량·내부 오류)와 형식이 맞지 않는 요소: TravelServiceError.
+ *   제공자 오류를 경로 없음으로 바꾸면 장소가 조용히 빠지거나 '핀을 넣을 수 없음'으로 잘못 안내되기 때문이다.
+ */
+export function matrixElementMinutes(element: MatrixElement): number | null {
+  const code = element.status?.code ?? 0;
+  if (element.condition === "ROUTE_NOT_FOUND" && (code === 0 || code === RPC_NOT_FOUND)) return null;
+  if (code !== 0) {
+    const detail = `Google Routes 행렬 요소 오류(code ${code})`;
+    if (code === RPC_PERMISSION_DENIED || code === RPC_UNAUTHENTICATED) {
+      throw new TravelServiceError("NOT_CONFIGURED", `${detail}: 키에 Route Matrix 사용 권한이 없어요.`);
+    }
+    if (code === RPC_RESOURCE_EXHAUSTED) throw new TravelServiceError("RATE_LIMITED", `${detail}: 호출 한도를 넘었어요.`);
+    throw new TravelServiceError("PROVIDER_ERROR", `${detail}`, { cause: element.status });
+  }
+  const seconds = parseSeconds(element.duration);
+  if (element.condition === "ROUTE_EXISTS" && seconds !== null) return secondsToMinutes(seconds);
+  throw new TravelServiceError("PROVIDER_ERROR", "Google Routes 행렬 요소 형식이 달라요.", {
+    cause: { condition: element.condition },
+  });
 }
 
 /** 출발지 1곳 → 목적지 여러 곳 행렬(계획용). 목적지 순서대로 분 또는 null. 과금은 목적지 수만큼 */
@@ -130,7 +162,7 @@ export async function googleMatrixRow(
   if (destinations.length > GOOGLE_MATRIX_MAX_ELEMENTS[mode]) throw new RangeError("행렬 요소 상한을 넘었습니다.");
   const body = (await requestJson(ctx, "google", destinations.length, MATRIX_URL, {
     method: "POST",
-    headers: headers(key, "originIndex,destinationIndex,duration,condition"),
+    headers: headers(key, "originIndex,destinationIndex,duration,condition,status"),
     body: JSON.stringify({
       origins: [{ waypoint: waypoint(origin) }],
       destinations: destinations.map((d) => ({ waypoint: waypoint(d) })),
@@ -138,15 +170,18 @@ export async function googleMatrixRow(
     }),
   })) as MatrixElement[] | null;
   if (!Array.isArray(body)) throw new TravelServiceError("PROVIDER_ERROR", "Google Routes 행렬 응답 형식이 달라요.");
-  const failed = body.find((e) => e.error);
-  if (failed) throw new TravelServiceError("PROVIDER_ERROR", "Google Routes 행렬 조회에 실패했어요.", { cause: failed.error });
   const result: (number | null)[] = destinations.map(() => null);
+  const seen = destinations.map(() => false);
   for (const element of body) {
-    const seconds = parseSeconds(element.duration);
+    // proto3 기본값(0)은 JSON에서 생략되므로 originIndex·destinationIndex가 없으면 0이다.
     const index = element.destinationIndex ?? 0;
-    if (element.condition === "ROUTE_EXISTS" && seconds !== null && index >= 0 && index < result.length) {
-      result[index] = secondsToMinutes(seconds);
+    if (!Number.isInteger(index) || index < 0 || index >= result.length || seen[index]) {
+      throw new TravelServiceError("PROVIDER_ERROR", "Google Routes 행렬 응답의 목적지 번호가 맞지 않아요.");
     }
+    seen[index] = true;
+    result[index] = matrixElementMinutes(element);
   }
+  // 요소가 빠진 목적지를 경로 없음으로 두면 제공자 오류를 숨기게 된다.
+  if (seen.some((s) => !s)) throw new TravelServiceError("PROVIDER_ERROR", "Google Routes 행렬 응답에 빠진 요소가 있어요.");
   return result;
 }

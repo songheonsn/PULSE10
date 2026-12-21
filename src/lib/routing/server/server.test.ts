@@ -7,7 +7,8 @@ import { BUSAN, fakeUpstream, PARIS, testConfig, TOKYO } from "../test-fixtures"
 import type { TravelLegsFailure, TravelLegsRequest, TravelLegsSuccess } from "../types";
 import { readTravelConfig, type TravelConfig } from "./config";
 import { createTravelHandlerState, handleTravelLegs, parseTravelLegsRequest } from "./handler";
-import { Semaphore } from "./limits";
+import { isCrossSiteRequest, readBodyLimited, Semaphore } from "./limits";
+import { matrixElementMinutes } from "./google";
 import { planAttempts } from "./policy";
 import { isDomestic, localToUtc, toRfc3339, transitDeparture, utcToLocal } from "./timezone";
 
@@ -130,6 +131,76 @@ describe("요청 검증", () => {
     assert.equal(status, 403);
     assert.equal(upstream.log.calls.length, 0);
   });
+
+  test("리버스 프록시가 Host를 내부 주소로 바꿔도 브라우저가 same-origin으로 표시한 요청은 통과한다", async () => {
+    const behindProxy = { origin: "https://pulse10.example", host: "127.0.0.1:3000", "sec-fetch-site": "same-origin" };
+    const { status } = await call(base, { headers: behindProxy });
+    assert.equal(status, 200);
+    // 같은 프록시 뒤라도 브라우저가 다른 사이트로 표시하면 막는다.
+    for (const site of ["cross-site", "same-site"]) {
+      const blocked = await call(base, { headers: { ...behindProxy, "sec-fetch-site": site } });
+      assert.equal(blocked.status, 403, site);
+      assert.equal(blocked.upstream.log.calls.length, 0);
+    }
+  });
+
+  test("Sec-Fetch-Site가 없는 브라우저: 신뢰할 프록시가 있을 때만 X-Forwarded-Host를 요청 호스트로 본다", () => {
+    const req = (headers: Record<string, string>) => new Request("http://127.0.0.1:3000/api/travel/legs", { method: "POST", headers });
+    const proxied = { origin: "https://pulse10.example", host: "127.0.0.1:3000", "x-forwarded-host": "pulse10.example" };
+    assert.equal(isCrossSiteRequest(req(proxied), 1), false);
+    assert.equal(isCrossSiteRequest(req(proxied), 0), true, "프록시를 믿지 않으면 꾸밀 수 있는 X-Forwarded-Host를 보지 않는다");
+    assert.equal(isCrossSiteRequest(req({ ...proxied, origin: "https://evil.example" }), 1), true);
+    assert.equal(isCrossSiteRequest(req({ origin: "null", host: "127.0.0.1:3000" }), 1), true);
+    assert.equal(isCrossSiteRequest(req({ host: "127.0.0.1:3000" }), 0), false, "Origin 없는 서버 간 호출은 허용");
+  });
+
+  test("본문은 바이트 단위로 상한을 둔다 (UTF-16 길이로는 통과하는 한글 본문도 막는다)", async () => {
+    const korean = JSON.stringify({ ...base, note: "가".repeat(11_000) }); // 약 11,000자, 33,000바이트 이상
+    assert.ok(korean.length < 32_000 && new TextEncoder().encode(korean).byteLength > 32_000);
+    const { status, upstream } = await call(korean);
+    assert.equal(status, 400);
+    assert.equal(upstream.log.calls.length, 0);
+  });
+
+  test("길이 헤더 없이 흘려 보내는 본문도 상한을 넘는 순간 읽기를 멈춘다", async () => {
+    let pulled = 0;
+    const chunk = new Uint8Array(8_000).fill(0x20);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        if (pulled > 1_000) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const request = new Request("http://localhost/api/travel/legs", { method: "POST", body: stream, duplex: "half" } as RequestInit);
+    assert.equal(request.headers.get("content-length"), null);
+    assert.equal(await readBodyLimited(request, 32_000), null);
+    assert.ok(pulled <= 6, `상한 근처에서 멈춰야 한다 (읽은 조각 ${pulled})`);
+    // 상한 안이면 그대로 읽는다(여러 바이트 문자가 조각 경계에서 잘려도 깨지지 않는다).
+    const text = "부산 " + "가".repeat(100);
+    assert.equal(await readBodyLimited(new Request("http://localhost/", { method: "POST", body: text }), 32_000), text);
+  });
+
+  test("Content-Length가 상한을 넘으면 본문을 읽지 않는다", async () => {
+    let started = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start() {
+        started = true;
+      },
+      pull(controller) {
+        throw new Error("읽으면 안 된다");
+        controller.close();
+      },
+    });
+    const request = new Request("http://localhost/", {
+      method: "POST",
+      body: stream,
+      duplex: "half",
+      headers: { "content-length": "999999" },
+    } as RequestInit);
+    assert.equal(await readBodyLimited(request, 32_000), null);
+    assert.ok(started);
+  });
 });
 
 describe("국내 자동차 (카카오모빌리티)", () => {
@@ -231,6 +302,103 @@ describe("해외 (Google Routes)", () => {
     assert.equal(body.ok, true);
     assert.equal(upstream.log.requests["/distanceMatrix/v2:computeRouteMatrix"], 1);
     assert.equal(upstream.log.units, 3);
+  });
+});
+
+describe("Google Route Matrix 요소별 status", () => {
+  const points = [PARIS, near(PARIS, 0.03, 0.02), near(PARIS, -0.03, 0.02), near(PARIS, 0.03, -0.04)];
+  const req: TravelLegsRequest = { points, pairs: [[0, 1], [0, 2], [0, 3]], departure: "2027-01-12T11:00", quality: "plan" };
+  const matrixConfig = () => testConfig({ googleRouteMatrix: true });
+
+  test("요소 해석: 경로 있음은 분, ROUTE_NOT_FOUND는 null, 그 밖의 status 오류는 제공자 오류", () => {
+    assert.equal(matrixElementMinutes({ condition: "ROUTE_EXISTS", duration: "600s", status: {} }), 10);
+    assert.equal(matrixElementMinutes({ condition: "ROUTE_EXISTS", duration: "600s" }), 10, "status 생략은 정상(proto3 기본값)");
+    assert.equal(matrixElementMinutes({ condition: "ROUTE_NOT_FOUND", status: {} }), null);
+    assert.equal(matrixElementMinutes({ condition: "ROUTE_NOT_FOUND", status: { code: 5 } }), null);
+    const codeOf = (element: Parameters<typeof matrixElementMinutes>[0]) => {
+      try {
+        matrixElementMinutes(element);
+        return "no error";
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+    };
+    assert.equal(codeOf({ status: { code: 3, message: "invalid waypoint" } }), "PROVIDER_ERROR");
+    assert.equal(codeOf({ condition: "ROUTE_NOT_FOUND", status: { code: 13 } }), "PROVIDER_ERROR", "경로 없음 표시여도 내부 오류면 오류");
+    assert.equal(codeOf({ status: { code: 7 } }), "NOT_CONFIGURED");
+    assert.equal(codeOf({ status: { code: 8 } }), "RATE_LIMITED");
+    assert.equal(codeOf({ condition: "ROUTE_EXISTS" }), "PROVIDER_ERROR", "시간 없는 '경로 있음'은 형식 오류");
+  });
+
+  test("field mask에 status를 요청한다", async () => {
+    const upstream = fakeUpstream();
+    const capture: string[] = [];
+    const spy = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      capture.push(String(new Headers(init?.headers).get("x-goog-fieldmask")));
+      return upstream.fetch(input, init);
+    }) as typeof fetch;
+    await call(req, { config: matrixConfig(), upstream: { fetch: spy, log: upstream.log } });
+    assert.match(capture[0], /\bstatus\b/);
+    assert.match(capture[0], /\bcondition\b/);
+  });
+
+  test("요소 하나가 오류 status면 경로 없음(null)으로 숨기지 않고 요청 전체를 제공자 오류로 끝낸다", async () => {
+    const target = points[2];
+    const upstream = fakeUpstream({
+      matrixStatus: (_o, d) => (d.lat === target.lat && d.lng === target.lng ? { code: 3, message: "bad" } : null),
+    });
+    const { status, body } = await call(req, { config: matrixConfig(), upstream });
+    assert.equal(status, 502);
+    assert.equal(!body.ok && body.code, "PROVIDER_ERROR");
+  });
+
+  test("요소 할당량 초과(RESOURCE_EXHAUSTED)는 사용량 한도로 알린다", async () => {
+    const { status, body } = await call(req, { config: matrixConfig(), upstream: fakeUpstream({ matrixStatus: () => ({ code: 8 }) }) });
+    assert.equal(status, 429);
+    assert.equal(!body.ok && body.code, "RATE_LIMITED");
+  });
+
+  test("경로 없음 요소는 그 구간만 null이다", async () => {
+    const target = points[3];
+    const upstream = fakeUpstream({ noRoute: (_o, d) => d.lat === target.lat && d.lng === target.lng });
+    const { body } = await call(req, { config: matrixConfig(), upstream });
+    assert.equal(body.ok, true);
+    // 대중교통 행렬에서 없던 구간은 다음 수단(자동차)으로 다시 찾고, 그래도 없으면 null
+    assert.equal(body.ok && body.legs[2], null);
+    assert.ok(body.ok && body.legs[0] && body.legs[1]);
+  });
+
+  test("요소가 빠진 응답은 제공자 오류", async () => {
+    const { status } = await call(req, { config: matrixConfig(), upstream: fakeUpstream({ matrixDropDestination: 1 }) });
+    assert.equal(status, 502);
+  });
+});
+
+describe("병렬 조회 실패 시 남은 호출 중단", () => {
+  test("첫 호출이 권한 오류면 대기 중인 호출은 보내지도, 예산을 쓰지도 않는다", async () => {
+    // 해외 20구간(서로 다른 출발지) → Google 단건 조회 20건을 동시 2개로 보낸다.
+    const points = Array.from({ length: 21 }, (_, k) => near(PARIS, k * 0.01, k * 0.007));
+    const pairs = Array.from({ length: 20 }, (_, k) => [k, k + 1] as [number, number]);
+    const upstream = fakeUpstream({ latencyMs: 5, failWith: { "/directions/v2:computeRoutes": 403 } });
+    const state = { ...createTravelHandlerState(() => NOW), semaphore: new Semaphore(2) };
+    const config = testConfig();
+    const { status, body } = await call({ points, pairs, departure: "2027-01-12T11:00", quality: "plan" }, { upstream, state, config });
+    assert.equal(status, 503);
+    assert.equal(!body.ok && body.code, "NOT_CONFIGURED");
+    assert.ok(upstream.log.calls.length <= 2, `보낸 요청 ${upstream.log.calls.length}건 (동시 실행 수 이하여야 함)`);
+    const used = config.limits.dailyUnits - state.budget.remaining(null, Infinity, config.limits.dailyUnits);
+    assert.ok(used <= 2, `예산 차감 ${used}단위 (실제로 보낸 요청만큼만)`);
+  });
+
+  test("대기열에서 기다리는 호출은 예산을 미리 쓰지 않는다", async () => {
+    const points = Array.from({ length: 9 }, (_, k) => near(PARIS, k * 0.01, k * 0.007));
+    const pairs = Array.from({ length: 8 }, (_, k) => [k, k + 1] as [number, number]);
+    const state = { ...createTravelHandlerState(() => NOW), semaphore: new Semaphore(1) };
+    const config = testConfig();
+    const { body } = await call({ points, pairs, departure: "2027-01-12T11:00", quality: "plan" }, { state, config });
+    assert.equal(body.ok, true);
+    // 성공 시 차감 = 실제 보낸 요청 수와 같다
+    assert.equal(body.ok && body.usage.billable_units, body.ok && body.usage.upstream_requests);
   });
 });
 

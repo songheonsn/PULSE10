@@ -29,6 +29,10 @@ export interface FakeUpstreamOptions {
   failWith?: Partial<Record<string, number>>;
   /** 경로가 없는 구간인지 */
   noRoute?: (from: LatLng, to: LatLng) => boolean;
+  /** Route Matrix 요소별 오류 status(google.rpc.Status). null이면 정상 */
+  matrixStatus?: (from: LatLng, to: LatLng) => { code: number; message?: string } | null;
+  /** Route Matrix 응답에서 이 목적지 번호의 요소를 뺀다 */
+  matrixDropDestination?: number;
 }
 
 /** 가짜 소요 분 (거리 기반, 결정적) */
@@ -122,13 +126,16 @@ export function fakeUpstream(options: FakeUpstreamOptions = {}): { fetch: typeof
         log.units += origins.length * dests.length;
         const elements = origins.flatMap((o, oi) =>
           dests.map((d, di) => {
+            const status = options.matrixStatus?.(o, d);
+            // 실제 응답처럼 요소 오류에는 condition이 ROUTE_MATRIX_ELEMENT_CONDITION_UNSPECIFIED다.
+            if (status) return { originIndex: oi, destinationIndex: di, status, condition: "ROUTE_MATRIX_ELEMENT_CONDITION_UNSPECIFIED" };
             const m = googleMinutes(o, d, mode);
             return m === null
-              ? { originIndex: oi, destinationIndex: di, condition: "ROUTE_NOT_FOUND" }
-              : { originIndex: oi, destinationIndex: di, condition: "ROUTE_EXISTS", duration: `${m * 60}s` };
+              ? { originIndex: oi, destinationIndex: di, status: {}, condition: "ROUTE_NOT_FOUND" }
+              : { originIndex: oi, destinationIndex: di, status: {}, condition: "ROUTE_EXISTS", duration: `${m * 60}s` };
           }),
         );
-        return json(elements);
+        return json(elements.filter((e) => e.destinationIndex !== options.matrixDropDestination));
       }
       return json({ error: "unknown endpoint" }, 404);
     } finally {

@@ -9,6 +9,7 @@
  *    - 확정(exact) 단계: 실제 출발 시각으로 단건 조회한다(카카오 미래 운행 정보, Google 대중교통·교통 반영 자동차).
  * 4. 모든 수단에서 경로가 없으면 그 구간은 null이다. 추정값으로 채우지 않는다.
  * 외부 API 오류(권한·한도·응답 없음)는 요청 전체를 실패시킨다. 호출부는 기존 일정과 입력을 그대로 둔다.
+ * 한 호출이 실패하면 요청 안의 중단 신호를 켜서, 아직 시작하지 않은 호출은 예산을 쓰지 않고 보내지도 않는다.
  */
 import type { LatLng } from "@/types";
 import { distanceKm } from "../dev-estimate";
@@ -24,7 +25,7 @@ import {
 import { GOOGLE_MATRIX_MAX_ELEMENTS, googleMatrixRow, googleRoute, type GoogleMode, type GoogleRouteOptions } from "./google";
 import { planAttempts, type Attempt } from "./policy";
 import { localToUtc, timeZoneAt, toRfc3339, transitDeparture } from "./timezone";
-import { TravelServiceError, type UpstreamContext } from "./upstream";
+import { SkippedCallError, TravelServiceError, type UpstreamContext } from "./upstream";
 
 export interface ResolveDeps {
   config: TravelConfig;
@@ -64,7 +65,7 @@ export async function resolveLegs(
   request: TravelLegsRequest,
   deps: ResolveDeps,
 ): Promise<{ legs: (ResolvedLeg | null)[]; deduplicated: number }> {
-  const { config, ctx, now } = deps;
+  const { config } = deps;
   const mode = request.mode ?? "auto";
 
   // 1. 중복 합치기
@@ -103,20 +104,35 @@ export async function resolveLegs(
     throw new TravelServiceError("NOT_CONFIGURED", "해외 이동시간 조회에 필요한 GOOGLE_MAPS_API_KEY가 서버에 설정되지 않았어요.");
   }
 
-  // 3. 단계별 실행
+  // 3. 단계별 실행. 한 호출이 실패하면 abort로 남은 호출(대기 중·다음 단계)을 멈춘다.
+  const abort = new AbortController();
+  const failure: { error: unknown } = { error: null };
+  const fail = (error: unknown) => {
+    if (failure.error !== null || error instanceof SkippedCallError) return;
+    failure.error = error;
+    abort.abort();
+  };
+  const signal = deps.ctx.signal ? AbortSignal.any([deps.ctx.signal, abort.signal]) : abort.signal;
+  const run: ResolveDeps = { ...deps, ctx: { ...deps.ctx, signal, onFailure: fail } };
   const maxStages = Math.max(0, ...uniques.map((u) => u.attempts.length));
   for (let stage = 0; stage < maxStages; stage++) {
     const pending = uniques.filter((u) => !u.done && u.attempts[stage]);
     const kakao = pending.filter((u) => u.attempts[stage].provider === "kakao");
     const google = pending.filter((u) => u.attempts[stage].provider === "google");
-    await Promise.all([
-      ...kakaoTasks(kakao, request, deps),
-      ...googleTasks(google, stage, request, deps),
-    ]);
+    await settleAll([...kakaoTasks(kakao, request, run), ...googleTasks(google, stage, request, run)], fail);
+    if (failure.error !== null) throw failure.error;
   }
 
   const legs = order.map((u) => u.result);
   return { legs, deduplicated: request.pairs.length - uniques.length + local };
+}
+
+/**
+ * 작업을 모두 끝까지 기다린다(응답 뒤에 외부 호출이 남지 않게). 실패는 fail로 넘긴다.
+ * 외부 호출의 실패는 requestJson이 자리를 내놓기 전에 이미 fail을 불러 두고, 응답 해석 단계의 실패는 여기서 넘긴다.
+ */
+async function settleAll(tasks: Promise<void>[], fail: (error: unknown) => void): Promise<void> {
+  await Promise.all(tasks.map((task) => task.catch(fail)));
 }
 
 const settle = (u: Unique, leg: Omit<ResolvedLeg, "provider" | "basis"> | null, provider: ResolvedLeg["provider"], basis: DepartureBasis) => {

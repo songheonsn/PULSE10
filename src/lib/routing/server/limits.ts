@@ -8,19 +8,77 @@
  * 카카오모빌리티도 길찾기 결과 저장을 금지한다고 안내한다. 한 요청 안의 같은 구간만 합친다(resolver).
  */
 
-/** 다른 사이트에서 온 요청이면 true. 같은 출처 fetch와 curl 직접 호출은 허용한다. */
-export function isCrossSiteRequest(request: Request): boolean {
+/**
+ * 다른 사이트에서 온 요청이면 true. 같은 출처 fetch와 curl 직접 호출은 허용한다.
+ *
+ * 1. 브라우저가 붙이는 Sec-Fetch-Site를 먼저 본다. 페이지 스크립트가 바꿀 수 없는 헤더라
+ *    same-origin(같은 출처)·none(주소창 등 사용자 직접)이면 바로 허용하고, 그 밖(same-site·cross-site)은 막는다.
+ *    리버스 프록시가 Host를 내부 주소(예: 127.0.0.1:3000)로 바꿔 Origin과 달라져도 같은 출처 요청이 막히지 않는다.
+ * 2. Sec-Fetch-Site가 없는 오래된 브라우저만 Origin 호스트를 요청 호스트와 비교한다. 요청 호스트는 Host이고,
+ *    신뢰할 프록시가 있으면(trustedProxyHops ≥ 1) 프록시가 기록한 X-Forwarded-Host도 받는다.
+ * 3. Origin이 없으면(curl·서버 간 호출) 허용한다. 이런 클라이언트는 어떤 헤더든 꾸밀 수 있어 막아도 의미가 없고,
+ *    대신 호출량·예산 제한이 적용된다.
+ */
+export function isCrossSiteRequest(request: Request, trustedProxyHops = 0): boolean {
   const fetchSite = request.headers.get("sec-fetch-site");
-  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return true;
+  if (fetchSite) return fetchSite !== "same-origin" && fetchSite !== "none";
   const origin = request.headers.get("origin");
   if (!origin) return false;
   if (origin === "null") return true;
+  let originHost: string;
   try {
-    const host = request.headers.get("host") ?? new URL(request.url).host;
-    return new URL(origin).host !== host;
+    originHost = new URL(origin).host;
   } catch {
     return true;
   }
+  const hosts = [request.headers.get("host") ?? new URL(request.url).host];
+  const forwarded = forwardedHost(request, trustedProxyHops);
+  if (forwarded) hosts.push(forwarded);
+  return !hosts.includes(originHost);
+}
+
+/** 신뢰할 프록시가 기록한 X-Forwarded-Host (X-Forwarded-For와 같이 오른쪽에서 hops번째). 없으면 null */
+function forwardedHost(request: Request, hops: number): string | null {
+  if (hops <= 0) return null;
+  const chain = (request.headers.get("x-forwarded-host") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return chain.length >= hops ? chain[chain.length - hops] : null;
+}
+
+/**
+ * 본문을 최대 maxBytes 바이트까지만 읽어 UTF-8 문자열로 돌려준다. 넘으면 그 자리에서 읽기를 멈추고 null.
+ * Content-Length가 상한을 넘으면 읽지 않는다. 길이 헤더가 없거나 틀려도 스트림을 읽으며 바이트를 센다.
+ */
+export async function readBodyLimited(request: Request, maxBytes: number): Promise<string | null> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 /**

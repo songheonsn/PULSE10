@@ -16,7 +16,7 @@ import {
   type TravelModeRequest,
 } from "../types";
 import { readTravelConfig, type TravelConfig } from "./config";
-import { clientIp, DailyBudget, isCrossSiteRequest, Semaphore, WindowLimiter } from "./limits";
+import { clientIp, DailyBudget, isCrossSiteRequest, readBodyLimited, Semaphore, WindowLimiter } from "./limits";
 import { resolveLegs } from "./resolver";
 import { LIMIT_MESSAGE, TravelServiceError } from "./upstream";
 
@@ -104,7 +104,7 @@ export async function handleTravelLegs(request: Request, deps: TravelHandlerDeps
   const { limits } = config;
   const now = deps.now ?? Date.now;
 
-  if (isCrossSiteRequest(request)) return failure("FORBIDDEN", "허용되지 않은 출처의 요청이에요.");
+  if (isCrossSiteRequest(request, limits.trustedProxyHops)) return failure("FORBIDDEN", "허용되지 않은 출처의 요청이에요.");
   const ip = clientIp(request, limits.trustedProxyHops);
   const allowed = deps.minuteLimiter.take(ip, limits.clientPerMinute, limits.globalPerMinute);
   if (!allowed.ok) {
@@ -113,8 +113,9 @@ export async function handleTravelLegs(request: Request, deps: TravelHandlerDeps
     });
   }
 
-  const text = await request.text().catch(() => "");
-  if (text.length > MAX_BODY_BYTES) return failure("BAD_REQUEST", "요청 본문이 너무 커요.");
+  // 바이트 단위 상한을 두고 읽는다. 넘으면 나머지는 읽지 않는다.
+  const text = await readBodyLimited(request, MAX_BODY_BYTES).catch(() => "");
+  if (text === null) return failure("BAD_REQUEST", "요청 본문이 너무 커요.");
   let json: unknown;
   try {
     json = JSON.parse(text);
