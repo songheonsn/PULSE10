@@ -33,7 +33,7 @@ export function TripMap({
   center,
   showRoute = false,
   label,
-  emptyMessage = "표시할 장소가 없습니다.",
+  emptyMessage = "표시할 장소가 없어요.",
   size = "default",
 }: TripMapProps) {
   const viewport = VIEWPORTS[size];

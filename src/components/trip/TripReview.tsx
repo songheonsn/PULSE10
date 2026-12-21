@@ -80,7 +80,7 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
       {unscheduled.length > 0 && (
         <p className="empty" role="status">
           일정에 넣지 못한 장소 {unscheduled.length}곳: {unscheduled.map(({ place }) => place.name).join(", ")}.
-          핀이 아닌 장소는 하루 시간 안에 들어가지 않으면 빠질 수 있습니다.
+          핀이 아닌 장소는 하루 시간 안에 들어가지 않으면 빠질 수 있어요.
         </p>
       )}
 
@@ -107,7 +107,14 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
                 label={`${selectedDay.day_no}일차 방문 순서 지도`}
               />
             )}
-            <DayTimeline day={selectedDay} />
+            <DayTimeline
+              day={selectedDay}
+              emptyAction={
+                <Link href={editPlacesHref} className="small-button">
+                  장소 추가·삭제
+                </Link>
+              }
+            />
           </div>
         </section>
       )}
