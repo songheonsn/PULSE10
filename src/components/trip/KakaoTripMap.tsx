@@ -1,15 +1,16 @@
 /**
- * 카카오 지도 위의 번호 마커 지도 (S6 F-15).
+ * 카카오 지도 위의 번호 마커 지도 (S3 F-08 일정 지도, S4 F-11 담은 장소 지도, S6 F-15 수정 결과 지도).
  *
  * TripMap과 같은 props를 받아, 실제 지도 위에 같은 규칙으로 그린다(docs/design.md "지도 핀·마커").
  * - 마커 번호는 넘겨받은 label(S6은 seq). 핀은 --pin, 일반 마커는 --accent로 채운다.
  * - showRoute면 마커를 넘겨받은 순서대로 --accent 선으로 잇는다.
  * - 마커가 모두 보이도록 범위를 맞추고, 마커가 없으면 center(trips.city_lat·city_lng)에서 시작한다.
+ * - 장소가 모여 이름표가 겹치면 앞 번호의 이름표만 남기고 나머지는 숨긴다(@/lib/map-labels). 확대하면 다시 보인다.
  *
  * 키(NEXT_PUBLIC_KAKAO_MAP_JS_KEY)가 없거나 SDK를 불러오지 못하면 기존 TripMap 좌표 배치도로 그린다.
  * 여행지(center)가 국내가 아니어도 좌표 배치도로 그린다. 해외는 카카오 지도 정보가 적고, Google 장소 데이터를
  * Google이 아닌 지도에 표시하는 것은 약관상 제한될 수 있다. 국내 판정은 장소 검색 제공자 선택과 같은 기준(isInSouthKorea)을 쓴다.
- * S2·S3·S4의 TripMap은 그대로 두었다. 같은 props이므로 import만 바꾸면 이 지도로 옮길 수 있다.
+ * S2(F-03)의 PlaceMap은 아직 TripMap을 쓴다. 같은 props이므로 import만 바꾸면 이 지도로 옮길 수 있다.
  */
 "use client";
 
@@ -18,6 +19,7 @@ import type { LatLng } from "@/types";
 import type { MapMarker } from "@/lib/map";
 import { getKakaoMapKey, loadKakaoMaps, type KakaoMap, type KakaoMaps, type KakaoOverlay } from "@/lib/kakao-map-loader";
 import { isInSouthKorea } from "@/lib/places/region";
+import { pickVisibleLabels } from "@/lib/map-labels";
 import { TripMap } from "./TripMap";
 
 interface KakaoTripMapProps {
@@ -38,6 +40,10 @@ const SINGLE_PLACE_LEVEL = 4;
 /** 범위를 맞출 때 가장자리 여백(px). 마커 아래 장소 이름이 잘리지 않게 아래를 더 둔다. */
 const BOUNDS_PADDING = { top: 40, right: 48, bottom: 56, left: 48 };
 const ROUTE_WEIGHT = 3;
+/** 번호 원 지름(px). globals.css .kakao-map-dot과 같다. */
+const DOT_SIZE = 28;
+/** 원 중심에서 이름표 위쪽까지(px). globals.css .kakao-map-name의 top과 같다. */
+const NAME_OFFSET_Y = 16;
 
 type Status = "loading" | "ready" | "fallback";
 
@@ -114,11 +120,12 @@ export function KakaoTripMap({
     if (!maps || !map || !container) return;
 
     const positions = stableMarkers.map((m) => new maps.LatLng(m.lat, m.lng));
+    const elements = stableMarkers.map(createMarkerElement);
     const overlays: KakaoOverlay[] = stableMarkers.map(
-      (marker, i) =>
+      (_marker, i) =>
         new maps.CustomOverlay({
           position: positions[i],
-          content: createMarkerElement(marker),
+          content: elements[i],
           xAnchor: 0,
           yAnchor: 0,
           // 뒤 번호가 앞 번호를 덮지 않게 앞 번호를 위에 둔다.
@@ -156,7 +163,28 @@ export function KakaoTripMap({
     };
     fitRef.current();
 
-    return () => overlays.forEach((overlay) => overlay.setMap(null));
+    // 지도가 멈출 때마다(처음 그림·확대·이동 뒤) 이름표 겹침을 다시 정리한다.
+    const layoutLabels = () => {
+      const projection = map.getProjection();
+      const names = elements.map((el) => el.querySelector<HTMLElement>(".kakao-map-name"));
+      const items = positions.map((position, i) => {
+        const { x, y } = projection.containerPointFromCoords(position);
+        const width = names[i]?.offsetWidth ?? 0;
+        const height = names[i]?.offsetHeight ?? 0;
+        return {
+          dot: { left: x - DOT_SIZE / 2, top: y - DOT_SIZE / 2, width: DOT_SIZE, height: DOT_SIZE },
+          label: { left: x - width / 2, top: y + NAME_OFFSET_Y, width, height },
+        };
+      });
+      pickVisibleLabels(items).forEach((visible, i) => names[i]?.classList.toggle("is-hidden", !visible));
+    };
+    maps.event.addListener(map, "idle", layoutLabels);
+    layoutLabels();
+
+    return () => {
+      maps.event.removeListener(map, "idle", layoutLabels);
+      overlays.forEach((overlay) => overlay.setMap(null));
+    };
   }, [maps, stableMarkers, showRoute, centerLat, centerLng]);
 
   if (status === "fallback") {
