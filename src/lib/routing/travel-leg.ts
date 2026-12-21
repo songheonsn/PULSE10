@@ -189,12 +189,11 @@ export function createRemoteTravelLegProvider(
     async getLegs(points, pairs, departure) {
       if (devRoutingFailureRequested()) throw new TravelLegError("개발용 이동 조회 실패 스위치가 켜져 있습니다.");
       const result: (TravelLeg | null)[] = pairs.map(() => null);
-      await Promise.all(
-        splitLegRequests(points, pairs).map(async (chunk) => {
-          const legs = await postLegs(chunk.points, chunk.pairs, departure, "plan", fetcher, acceptDevEstimates);
-          chunk.indexes.forEach((k, n) => (result[k] = legs[n]));
-        }),
-      );
+      // 좌표 25곳을 넘어 여러 요청으로 나뉠 때는 차례로 보낸다. 앞 요청이 실패하면 뒤 요청은 보내지 않는다.
+      for (const chunk of splitLegRequests(points, pairs)) {
+        const legs = await postLegs(chunk.points, chunk.pairs, departure, "plan", fetcher, acceptDevEstimates);
+        chunk.indexes.forEach((k, n) => (result[k] = legs[n]));
+      }
       return result;
     },
   };
@@ -273,4 +272,64 @@ export async function getTravelLegs(
   });
   if (!Array.isArray(legs) || legs.length !== pairs.length) throw new TravelLegError("이동 정보 응답 형식이 다릅니다.");
   return legs.map((leg) => (leg === null ? null : assertTravelLeg(leg)));
+}
+
+// ── 한 번의 계산 안에서 쓰는 구간 조회 세션 ──────────────────────
+
+export interface LegSession {
+  /** 구간 하나. 경로가 없다고 확인되면 null. 그 밖의 실패는 TravelLegError */
+  get(from: LatLng, to: LatLng, departureLocalDateTime: string): Promise<TravelLeg | null>;
+  /** getTravelLeg와 같은 형태(경로 없음도 ROUTE_NOT_FOUND TravelLegError로 던진다) */
+  leg: GetTravelLeg;
+  /** 이 세션이 실제로 시작한 조회 수 (재사용한 조회는 세지 않는다) */
+  readonly lookups: number;
+}
+
+/**
+ * 동선 확정(F-05·F-14)과 수동 재계산(F-13) 한 번 동안만 쓰는 구간 조회.
+ * - 출발지·도착지·출발 시각이 같은 조회는 한 번만 보내고 결과를 재사용한다(진행 중인 조회도 함께 기다린다).
+ *   비핀 장소를 빼고 다시 계산할 때 앞부분 구간을 다시 조회하지 않게 하기 위해서다.
+ * - 세션은 계산이 끝나면 버린다. 계산 사이·요청 사이에는 결과를 남기지 않는다(이동시간 캐시 금지 약관).
+ * - 경로 없음이 아닌 실패(서버 오류·키 누락·사용량 한도)가 한 번 나면, 그 뒤 새 조회는 보내지 않고 같은 오류로 끝낸다.
+ *   여러 날짜를 동시에 확정할 때 한 날짜가 실패하면 다른 날짜가 유료 호출을 계속하지 않는다.
+ */
+export function createLegSession(travelLeg: GetTravelLeg): LegSession {
+  const results = new Map<string, Promise<TravelLeg | null>>();
+  let failure: TravelLegError | null = null;
+  let lookups = 0;
+
+  const get = (from: LatLng, to: LatLng, departure: string): Promise<TravelLeg | null> => {
+    if (failure) return Promise.reject(failure);
+    const key = `${from.lat},${from.lng}>${to.lat},${to.lng}@${departure}`;
+    const known = results.get(key);
+    if (known) return known;
+    lookups += 1;
+    const pending = Promise.resolve()
+      .then(() => travelLeg(from, to, departure))
+      .then(
+        (leg) => assertTravelLeg(leg),
+        (error: unknown) => {
+          if (error instanceof TravelLegError && error.code === "ROUTE_NOT_FOUND") return null;
+          const wrapped =
+            error instanceof TravelLegError ? error : new TravelLegError("이동 정보를 불러오지 못했습니다.", { cause: error });
+          failure ??= wrapped;
+          results.delete(key);
+          throw wrapped;
+        },
+      );
+    results.set(key, pending);
+    return pending;
+  };
+
+  return {
+    get,
+    async leg(from, to, departure) {
+      const leg = await get(from, to, departure);
+      if (!leg) throw new TravelLegError("두 장소 사이 경로를 찾지 못했습니다.", { code: "ROUTE_NOT_FOUND" });
+      return leg;
+    },
+    get lookups() {
+      return lookups;
+    },
+  };
 }

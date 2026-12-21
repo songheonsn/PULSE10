@@ -16,7 +16,7 @@ import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
 import { earliestFittingArrive, fitsVisitWindow, toMinutes } from "@/lib/rebuild/schedule-rules";
 import type { ItineraryItem, ManualEdit, Place, ScheduleResult, TravelLeg, TripDraft, Uuid } from "@/types";
 import { getTravelLeg, type GetTravelLeg } from "./get-travel-leg";
-import { TravelLegError } from "@/lib/routing/travel-leg";
+import { createLegSession, TravelLegError } from "@/lib/routing/travel-leg";
 import { routingUnavailableMessage } from "@/lib/itinerary/auto-itinerary";
 
 const EDIT_HINT = "다른 순서나 시각으로 다시 수정해 주세요.";
@@ -60,8 +60,11 @@ export async function applyManualEditWith(
     const plans = planEdit(input, edit);
     if (plans.length === 0) return { ok: true, draft: input };
 
+    // 이번 수정 한 번에서만 쓰는 조회 세션: 출발지·도착지·출발 시각이 같은 구간은 한 번만 조회한다.
+    // 날짜는 차례로 계산하므로 조회가 실패하면 뒤 날짜의 조회는 시작하지 않는다.
+    const legs = createLegSession(travelLeg).leg;
     const recalculated = new Map<number, ItineraryItem[]>();
-    for (const plan of plans) recalculated.set(plan.day_no, await recalcDay(input, plan, travelLeg));
+    for (const plan of plans) recalculated.set(plan.day_no, await recalcDay(input, plan, legs));
 
     const now = new Date().toISOString();
     return {

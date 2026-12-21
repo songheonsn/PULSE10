@@ -22,7 +22,8 @@ import {
   type FakeUpstreamOptions,
   type FixturePlace,
 } from "@/lib/routing/test-fixtures";
-import { getTravelLeg, getTravelLegs, type GetTravelLeg, type TravelLegProvider } from "@/lib/routing/travel-leg";
+import { getTravelLeg, getTravelLegs, TravelLegError, type GetTravelLeg, type TravelLegProvider } from "@/lib/routing/travel-leg";
+import type { LatLng } from "@/types";
 import type { TravelConfig } from "@/lib/routing/server/config";
 import type { ScheduleResult, TripDraft } from "@/types";
 import { computeAutoItinerary, type AutoItineraryDeps } from "./auto-itinerary";
@@ -218,6 +219,128 @@ describe("F-14 재구성·F-13 수동 재계산도 같은 서비스", () => {
     const updated = result.draft.itinerary_items.find((i) => i.trip_place_id === first.trip_place_id)!;
     assert.equal(updated.arrive_time, "11:10");
     assertLegsAreProviderValues(result.draft, fakeMinutes.car);
+  });
+});
+
+/**
+ * 확정 단계(구간별 travelLeg)만 가로챈다. 계획 단계(travelLegs 일괄 조회)는 그대로 통과하므로
+ * '계획 땐 있었는데 실제 출발 시각으로 다시 조회하니 경로가 없다'를 재현할 수 있다.
+ */
+function exactStage(
+  base: GetTravelLeg,
+  options: { noRoute?: (from: LatLng, to: LatLng) => boolean; failFirst?: boolean; latencyMs?: number } = {},
+) {
+  const keys: string[] = [];
+  const leg: GetTravelLeg = async (from, to, departure) => {
+    const index = keys.push(`${from.lat},${from.lng}>${to.lat},${to.lng}@${departure}`) - 1;
+    if (options.latencyMs) await new Promise((r) => setTimeout(r, options.latencyMs));
+    if (options.failFirst && index === 0) {
+      throw new TravelLegError("Google Routes 오류(HTTP 500)", { code: "PROVIDER_ERROR" });
+    }
+    if (options.noRoute?.(from, to)) throw new TravelLegError("경로 없음", { code: "ROUTE_NOT_FOUND" });
+    return base(from, to, departure);
+  };
+  return { leg, keys, duplicates: () => keys.filter((k, i) => keys.indexOf(k) !== i) };
+}
+
+const samePoint = (a: LatLng, b: { lat: number; lng: number }) => a.lat === b.lat && a.lng === b.lng;
+
+describe("최종 확정 단계의 경로 없음 (리뷰 1·5)", () => {
+  const places = scatteredPlaces(8, BUSAN, 5, 4); // 핀: 장소1·장소5
+  const input = makeDraft(places, BUSAN_TRIP);
+
+  for (const [flow, run] of [
+    ["F-05 최초 생성", (d: TripDraft, deps: AutoItineraryDeps) => computeAutoItinerary(d, deps)],
+    ["F-14 동선 재구성", (d: TripDraft, deps: AutoItineraryDeps) => rebuildItineraryWith(d, (x) => computeAutoItinerary(x, deps))],
+  ] as const) {
+    test(`${flow}: 비핀 장소로 가는 경로가 확정 단계에서 없으면 그 장소만 빼고 유효한 일정을 만든다`, async () => {
+      const { deps } = service();
+      const first = assertValid(input, await computeAutoItinerary(input, deps));
+      // 실제로 배치된 비핀 장소 하나를 고른다. 그 장소에 닿는 모든 구간이 확정 단계에서 경로 없음.
+      const victimItem = first.itinerary_items.find((i) => {
+        const tp = first.trip_places.find((t) => t.id === i.trip_place_id)!;
+        return !tp.is_pinned && i.seq > 1;
+      })!;
+      const victim = placeOf(first, victimItem.trip_place_id);
+      const exact = exactStage(deps.travelLeg!, { noRoute: (f, t) => samePoint(f, victim) || samePoint(t, victim) });
+      const snapshot = structuredClone(input);
+      const result = await run(input, { ...deps, travelLeg: exact.leg });
+      const draft = assertValid(input, result);
+      assert.deepEqual(input, snapshot);
+      assert.ok(!draft.itinerary_items.some((i) => i.trip_place_id === victimItem.trip_place_id), "경로 없는 비핀은 뺀다");
+      for (const tp of input.trip_places.filter((t) => t.is_pinned)) {
+        assert.ok(draft.itinerary_items.some((i) => i.trip_place_id === tp.id), `핀 ${tp.id} 유지`);
+      }
+      assertLegsAreProviderValues(draft, fakeMinutes.car);
+      // 다시 계산하는 동안 출발지·도착지·출발 시각이 같은 조회는 한 번만 보냈다.
+      assert.deepEqual(exact.duplicates(), []);
+    });
+  }
+
+  test("핀 두 곳 사이 경로가 없어 함께 넣을 수 없으면 NO_FEASIBLE_ROUTE, 핀을 빼지 않고 이전 일정은 그대로", async () => {
+    const pins: FixturePlace[] = [
+      { name: "핀A", lat: BUSAN.lat, lng: BUSAN.lng, pinned: true },
+      { name: "핀B", lat: BUSAN.lat + 0.02, lng: BUSAN.lng + 0.02, pinned: true },
+    ];
+    const oneDay = { ...BUSAN_TRIP, end: BUSAN_TRIP.start };
+    const previous = makeDraft(pins, oneDay);
+    const { deps } = service();
+    const valid = assertValid(previous, await computeAutoItinerary(previous, deps)); // 마지막 유효 일정
+    const exact = exactStage(deps.travelLeg!, { noRoute: () => true });
+    const snapshot = structuredClone(valid);
+    for (const result of [
+      await computeAutoItinerary(valid, { ...deps, travelLeg: exact.leg }),
+      await rebuildItineraryWith(valid, (x) => computeAutoItinerary(x, { ...deps, travelLeg: exact.leg })),
+    ]) {
+      assert.equal(!result.ok && result.code, "NO_FEASIBLE_ROUTE");
+      assert.match(!result.ok ? result.message : "", /핀 장소/);
+    }
+    assert.deepEqual(valid, snapshot, "마지막 유효 일정을 바꾸지 않는다");
+  });
+
+  test("핀과 비핀 사이 경로가 없으면 비핀을 뺀다 (핀이 출발지여도)", async () => {
+    const places: FixturePlace[] = [
+      { name: "핀", lat: BUSAN.lat, lng: BUSAN.lng, pinned: true },
+      { name: "비핀", lat: BUSAN.lat + 0.01, lng: BUSAN.lng, pinned: false },
+    ];
+    const input = makeDraft(places, { ...BUSAN_TRIP, end: BUSAN_TRIP.start });
+    const { deps } = service();
+    const exact = exactStage(deps.travelLeg!, { noRoute: () => true });
+    const draft = assertValid(input, await computeAutoItinerary(input, { ...deps, travelLeg: exact.leg }));
+    assert.deepEqual(draft.itinerary_items.map((i) => i.trip_place_id), ["tp-0"]);
+  });
+
+  test("확정 조회가 경로 없음이 아닌 오류로 실패하면 다른 날짜의 새 조회를 시작하지 않는다", async () => {
+    const input = makeDraft(scatteredPlaces(10, BUSAN, 5, 0), BUSAN_TRIP); // 2일
+    const { deps } = service();
+    const exact = exactStage(deps.travelLeg!, { failFirst: true, latencyMs: 5 });
+    const result = await computeAutoItinerary(input, { ...deps, travelLeg: exact.leg });
+    assert.equal(!result.ok && result.code, "ROUTING_UNAVAILABLE");
+    await new Promise((r) => setTimeout(r, 40)); // 남은 작업이 있다면 이 사이에 더 부른다
+    // 두 날짜가 동시에 첫 구간을 조회한 뒤에는 더 부르지 않는다.
+    assert.ok(exact.keys.length <= 2, `확정 조회 ${exact.keys.length}건`);
+  });
+
+  test("F-13: 사용자가 바꾼 순서에서 경로가 없으면 장소를 빼지 않고 실패 안내, 이전 초안 유지", async () => {
+    const { deps } = service();
+    const draft = assertValid(input, await computeAutoItinerary(input, deps));
+    const day1 = draft.itinerary_items.filter((i) => i.day_no === 1).sort((a, b) => a.seq - b.seq);
+    const last = day1[day1.length - 1];
+    const exact = exactStage(deps.travelLeg!, { noRoute: () => true });
+    const snapshot = structuredClone(draft);
+    const result = await applyManualEditWith(draft, { kind: "move", trip_place_id: last.trip_place_id, to_day_no: 1, to_seq: 1 }, exact.leg);
+    assert.equal(!result.ok && result.code, "ROUTING_UNAVAILABLE");
+    assert.match(!result.ok ? result.message : "", /경로를 찾지 못했어요/);
+    assert.deepEqual(draft, snapshot);
+  });
+
+  test("F-13: 한 번의 수정 안에서 같은 조회는 한 번만 보낸다", async () => {
+    const { deps } = service();
+    const draft = assertValid(input, await computeAutoItinerary(input, deps));
+    const day1 = draft.itinerary_items.filter((i) => i.day_no === 1).sort((a, b) => a.seq - b.seq);
+    const exact = exactStage(deps.travelLeg!);
+    await applyManualEditWith(draft, { kind: "move", trip_place_id: day1[day1.length - 1].trip_place_id, to_day_no: 2, to_seq: 1 }, exact.leg);
+    assert.deepEqual(exact.duplicates(), []);
   });
 });
 

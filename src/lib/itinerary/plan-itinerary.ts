@@ -22,6 +22,10 @@
  * 5-1. 검증: 고른 순서에 실제로 조회하지 않은 방향의 구간이 있으면 그 구간만 조회해 행렬을 고치고 3~5단계를 다시 한다
  *    (최대 MAX_VERIFY_ROUNDS번). 같은 입력이면 같은 결과가 나오므로 고른 순서의 모든 구간이 실제 값으로 비교된다.
  * 6. 확정: 날짜별로 실제 출발 시각을 넣어 getTravelLeg를 다시 부르고 도착 시각을 계산한다.
+ *    시간 안에 못 넣게 되거나 구간에 경로가 없으면 비핀 장소를 빼고 그날을 다시 계산한다. 핀 장소는 빼지 않는다
+ *    (핀끼리 이어지는 구간에 경로가 없거나 핀을 시간 안에 못 넣으면 NO_FEASIBLE_ROUTE, 호출한 화면은 이전 일정을 유지한다).
+ *    확정 단계의 조회는 한 번의 계산 안에서만 쓰는 세션(createLegSession)으로 해, 다시 계산할 때 출발지·도착지·
+ *    출발 시각이 같은 구간은 다시 조회하지 않고, 한 조회가 실패하면 다른 날짜의 새 조회도 시작하지 않는다.
  *    (실제 제공자는 출발 시각에 따라 값이 달라질 수 있다) 맞지 않게 된 핀이 아닌 장소는 뺀다.
  *
  * 비용 = 이동 분 + 대기 분 × 0.3 + 0.5 × (하루 사용 분)² ÷ 하루 길이(날짜 균형).
@@ -30,7 +34,14 @@
 import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
 import { earliestFittingArrive, toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
 import { createUuid, toIsoTimestamp } from "@/lib/trip-draft";
-import { assertTravelLeg, TravelLegError, type GetTravelLeg, type GetTravelLegs } from "@/lib/routing/travel-leg";
+import {
+  assertTravelLeg,
+  createLegSession,
+  TravelLegError,
+  type GetTravelLeg,
+  type GetTravelLegs,
+  type LegSession,
+} from "@/lib/routing/travel-leg";
 import { buildPlanningMatrix, legKey, selectCandidatePairs, type MeasuredLegs } from "@/lib/routing/planning-matrix";
 import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, TripPlace } from "@/types";
 
@@ -139,11 +150,11 @@ const pointOf = (node: Node) => ({ lat: node.place.lat, lng: node.place.lng });
 async function buildTravelMatrix(
   nodes: Node[],
   departure: string,
-  travelLeg: GetTravelLeg,
+  session: LegSession,
   travelLegs: GetTravelLegs | undefined,
 ): Promise<TravelMatrix> {
   const points = nodes.map(pointOf);
-  if (!travelLegs) return buildFullMatrix(nodes, departure, travelLeg);
+  if (!travelLegs) return buildFullMatrix(nodes, departure, session);
 
   const measuredLegs: MeasuredLegs = new Map();
   const fetchPairs = async (pairs: [number, number][]) => {
@@ -168,30 +179,22 @@ async function buildTravelMatrix(
   return matrix;
 }
 
-/** 예전 방식: 모든 방향 N×(N-1) 구간을 travelLeg로 조회한다(일괄 조회가 없는 시험·개발용) */
-async function buildFullMatrix(nodes: Node[], departure: string, travelLeg: GetTravelLeg): Promise<TravelMatrix> {
+/** 예전 방식: 모든 방향 N×(N-1) 구간을 travelLeg로 조회한다(일괄 조회가 없는 시험·개발용). 경로 없음은 Infinity */
+async function buildFullMatrix(nodes: Node[], departure: string, session: LegSession): Promise<TravelMatrix> {
   const minutes = nodes.map(() => nodes.map(() => 0));
   const jobs: Promise<void>[] = [];
   nodes.forEach((from, i) =>
     nodes.forEach((to, j) => {
       if (i === j) return;
       jobs.push(
-        fetchLeg(travelLeg, from.place, to.place, departure).then((leg) => {
-          minutes[i][j] = leg.travel_minutes;
+        session.get(pointOf(from), pointOf(to), departure).then((leg) => {
+          minutes[i][j] = leg ? leg.travel_minutes : Infinity;
         }),
       );
     }),
   );
   await Promise.all(jobs);
   return { minutes, measured: nodes.map(() => nodes.map(() => true)), refine: async () => false };
-}
-
-async function fetchLeg(travelLeg: GetTravelLeg, from: Place, to: Place, departure: string): Promise<TravelLeg> {
-  try {
-    return assertTravelLeg(await travelLeg({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, departure));
-  } catch (error) {
-    throw error instanceof TravelLegError ? error : new TravelLegError("이동 정보를 불러오지 못했습니다.", { cause: error });
-  }
 }
 
 /** 날짜별 경로를 만들고 고치는 계산기. 경로는 노드 인덱스 배열이다. */
@@ -518,7 +521,7 @@ async function finalizeDay(
   nodes: Node[],
   day: number,
   initial: number[],
-  travelLeg: GetTravelLeg,
+  session: LegSession,
 ): Promise<ItineraryItem[]> {
   const { trip } = draft;
   const dayNo = day + 1;
@@ -529,12 +532,15 @@ async function finalizeDay(
     const items: ItineraryItem[] = [];
     let leave = toMinutes(trip.day_start_time);
     let failedAt = -1;
+    let noRouteAt = -1;
     for (const [k, i] of route.entries()) {
       const node = nodes[i];
       const leg =
-        k === 0
-          ? null
-          : await fetchLeg(travelLeg, nodes[route[k - 1]].place, node.place, `${date}T${addMinutes("00:00", leave)}`);
+        k === 0 ? null : await session.get(pointOf(nodes[route[k - 1]]), pointOf(node), `${date}T${addMinutes("00:00", leave)}`);
+      if (k > 0 && leg === null) {
+        noRouteAt = k;
+        break;
+      }
       const earliest = leave + (leg?.travel_minutes ?? 0);
       const arrive = earliestFittingArrive(trip, node.place, dayNo, earliest, node.stay);
       if (arrive === null) {
@@ -554,6 +560,19 @@ async function finalizeDay(
         recalculated: false,
       });
       leave = arrive + node.stay;
+    }
+    if (noRouteAt !== -1) {
+      // 앞 장소 → 이 장소 경로가 없다. 비핀인 쪽(도착지 우선)을 빼고 다시 계산한다. 둘 다 핀이면 실패.
+      const from = route[noRouteAt - 1];
+      const to = route[noRouteAt];
+      const drop = !nodes[to].pinned ? to : !nodes[from].pinned ? from : null;
+      if (drop === null) {
+        throw new PlanningError(
+          `핀 장소 ${describe([nodes[from], nodes[to]])} 사이의 이동 경로를 찾지 못해 ${dayNo}일차에 함께 넣지 못했어요.`,
+        );
+      }
+      route = route.filter((i) => i !== drop);
+      continue;
     }
     if (failedAt === -1) return items;
 
@@ -620,10 +639,12 @@ export async function planItinerary(draft: TripDraft, options: PlanItineraryOpti
     );
   }
 
+  // 이번 계산에서만 쓰는 구간 조회 세션(같은 조회 재사용, 실패 뒤 새 조회 중단). 계산이 끝나면 버린다.
+  const session = createLegSession(options.travelLeg);
   const matrix = await buildTravelMatrix(
     nodes,
     `${trip.start_date}T${trip.day_start_time}`,
-    options.travelLeg,
+    session,
     options.travelLegs,
   );
 
@@ -653,7 +674,7 @@ export async function planItinerary(draft: TripDraft, options: PlanItineraryOpti
   let itinerary_items: ItineraryItem[];
   try {
     const perDay = await Promise.all(
-      planner.routes.map((route, day) => finalizeDay(draft, nodes, day, route, options.travelLeg)),
+      planner.routes.map((route, day) => finalizeDay(draft, nodes, day, route, session)),
     );
     itinerary_items = perDay.flat();
   } catch (error) {
