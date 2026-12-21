@@ -8,9 +8,13 @@
  * 다른 날로 옮기면 도착한 날을 열어 결과를 보여준다(출발한 날도 다시 계산된다).
  *
  * '수정 완료'는 현재 초안을 초안 저장소에 쓰고 S6(/trip/result?from=manual)으로 간다.
+ * '← 일정 확인'은 S3(/)로 돌아간다. '수정 완료' 전의 변경은 저장소에 쓰지 않으므로, 바꾼 것이 있으면
+ * 버리고 갈지 확인한다(S4와 같은 방식). 바꿨다가 원래대로 되돌렸으면 묻지 않는다.
+ * 계산 중이거나 '수정 완료'로 S6에 가는 중에는 '← 일정 확인'·'수정 완료'·수정을 모두 막는다.
  */
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
@@ -18,6 +22,7 @@ import { DRAFT_KEY, parseDraft, saveCurrentDraft } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
 import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
 import { busanSample } from "@/lib/sample";
+import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength, groupByDay } from "@/lib/trip";
 import type { LocalTime, ManualEdit, TripDraft, Uuid } from "@/types";
 import { EditableDay, type EdgeBounds } from "./EditableDay";
@@ -38,10 +43,37 @@ function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
   return { draft: busanSample.generatedDraft, isSample: true };
 }
 
+/**
+ * 두 초안의 일정(itinerary_items)이 장소마다 같은 날짜·순서·도착 시각·체류·이동인지.
+ * 같은 시각으로 '적용'만 눌렀거나 바꿨다가 되돌려 일정이 그대로면 변경이 없는 것으로 본다.
+ */
+function sameSchedule(a: TripDraft, b: TripDraft): boolean {
+  if (a.itinerary_items.length !== b.itinerary_items.length) return false;
+  const before = new Map(b.itinerary_items.map((item) => [item.trip_place_id, item]));
+  return a.itinerary_items.every((item) => {
+    const other = before.get(item.trip_place_id);
+    return (
+      other !== undefined &&
+      other.day_no === item.day_no &&
+      other.seq === item.seq &&
+      other.arrive_time === item.arrive_time &&
+      other.stay_minutes === item.stay_minutes &&
+      other.travel_mode === item.travel_mode &&
+      other.travel_minutes === item.travel_minutes
+    );
+  });
+}
+
 export function ManualEditor() {
   const [loaded, setLoaded] = useState<{ draft: TripDraft; isSample: boolean } | null>(null);
+  // 이 화면에 들어올 때의 초안. 현재 초안과 날짜·순서·시각이 다르면 '수정 완료' 전의 변경이 있다.
+  const [openedDraft, setOpenedDraft] = useState<TripDraft | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  // '수정 완료'로 초안 저장소에 쓰고 S6로 가는 중. 이때 돌아가거나 다시 수정하면 저장된 초안과 화면이 어긋난다.
+  const [leaving, setLeaving] = useState(false);
+  const leavingRef = useRef(false);
+  const busy = pending || leaving;
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const idPrefix = useId();
@@ -52,7 +84,11 @@ export function ManualEditor() {
   const router = useRouter();
 
   // sessionStorage는 브라우저에서만 읽을 수 있어 마운트 뒤에 불러온다.
-  useEffect(() => setLoaded(loadEditingDraft()), []);
+  useEffect(() => {
+    const initial = loadEditingDraft();
+    setLoaded(initial);
+    setOpenedDraft(initial.draft);
+  }, []);
 
   const draft = loaded?.draft ?? null;
   const days = useMemo(() => (draft ? groupByDay(draft) : []), [draft]);
@@ -93,7 +129,7 @@ export function ManualEditor() {
   );
 
   async function runEdit(edit: ManualEdit, done: string, showDayNo?: number): Promise<boolean> {
-    if (!loaded || pendingRef.current) return false;
+    if (!loaded || pendingRef.current || leavingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
@@ -145,8 +181,24 @@ export function ManualEditor() {
     );
   }
 
+  function handleBack(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (pendingRef.current || leavingRef.current) {
+      event.preventDefault();
+      return;
+    }
+    const edited = draft !== null && openedDraft !== null && !sameSchedule(draft, openedDraft);
+    if (
+      edited &&
+      !window.confirm("'수정 완료'를 누르지 않은 변경은 일정에 반영되지 않습니다. 변경을 버리고 일정 확인으로 돌아갈까요?")
+    ) {
+      event.preventDefault();
+    }
+  }
+
   function finishEditing() {
-    if (!draft || pendingRef.current) return;
+    if (!draft || pendingRef.current || leavingRef.current) return;
+    leavingRef.current = true;
+    setLeaving(true);
     saveCurrentDraft(draft);
     router.push(resultPath("manual"));
   }
@@ -164,6 +216,9 @@ export function ManualEditor() {
     <main className="page">
       {loaded?.isSample && <p className="sample-note">샘플 데이터 · docs/examples/busan-trip.json</p>}
       <header className="trip-header">
+        <Link href={TRIP_REVIEW_PATH} className="back-link" aria-disabled={busy || undefined} onClick={handleBack}>
+          ← 일정 확인
+        </Link>
         <p className="step-label">S5 · 동선 직접 수정</p>
         <h1>{trip.city_name}</h1>
         <p className="trip-period">
@@ -200,7 +255,7 @@ export function ManualEditor() {
             trip={trip}
             day={selectedDay}
             days={days}
-            pending={pending}
+            pending={busy}
             onMove={moveItem}
             onTime={editTime}
             findDayTarget={findDayTarget}
@@ -214,7 +269,7 @@ export function ManualEditor() {
         </div>
       </section>
 
-      <button type="button" className={`primary-button ${styles.finish}`} disabled={pending} onClick={finishEditing}>
+      <button type="button" className={`primary-button ${styles.finish}`} disabled={busy} onClick={finishEditing}>
         수정 완료
       </button>
     </main>

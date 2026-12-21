@@ -17,6 +17,7 @@
 - 새 패키지는 `npm install <패키지>`로 추가하고, 바뀐 `package.json`과 `package-lock.json`을 함께 커밋합니다.
 - `node_modules/`, `.next/` 같은 생성물과 `.env*` 파일은 `.gitignore`로 Git에서 제외합니다. 비밀 키는 커밋하지 않습니다.
 - 첫 화면은 API 키 없이 [부산 샘플](docs/examples/busan-trip.json)의 `generated.draft`를 표시합니다.
+- 여행지·장소 검색(F-01·F-02)은 `.env.local`의 `KAKAO_REST_API_KEY`(국내), `GOOGLE_MAPS_API_KEY`(해외, Places API (New))를 서버에서만 씁니다. 키 없이 화면을 맞춰 볼 때는 `PLACE_SEARCH_PROVIDER=dev`를 명시하면 개발용 고정 목록을 쓰고 화면에 '개발용 데이터'로 표시합니다([.env.example](.env.example) 참고).
 
 ### 코드 위치
 
@@ -24,6 +25,9 @@
 |---|---|
 | `src/app/` | 화면(App Router). `page.tsx`가 첫 화면 |
 | `src/types/` | 공통 타입. `schema.ts`는 [데이터 스키마](docs/schema.md), `contracts.ts`는 [연동 규격](docs/contracts.md)과 필드가 같습니다. `import type { TripDraft } from "@/types"`로 불러옵니다. |
+| `src/lib/place-search.ts`, `src/lib/cities.ts` | F-02 `searchPlaces`(S2·S4 공통), F-01 여행지 검색. 브라우저에서 `/api/places/search`, `/api/cities/*`를 부른다. |
+| `src/lib/places/` | 제공자 선택(국내 카카오·해외 Google, `region.ts`), 운영시간 변환, 서버 전용 API 호출·캐시·호출량 제한(`server/`) |
+| `src/lib/dev/dev-search-catalog.ts` | 개발·테스트 전용 장소·여행지 목록. `PLACE_SEARCH_PROVIDER=dev`일 때만 쓴다. |
 | `src/lib/sample.ts` | 부산 샘플을 공통 타입으로 불러오는 `busanSample` |
 | `src/lib/trip.ts` | 일차별 묶기, 날짜·시각 표시 같은 화면 공통 계산 |
 | `src/lib/itinerary/` | F-05 자동 동선 계산(`plan-itinerary.ts`), F-06 장소 수 판단 연결 지점(`place-count.ts`). 화면·F-14는 `@/lib/rebuild/generate-itinerary`의 `generateItinerary`를 부른다. |
