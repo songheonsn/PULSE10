@@ -4,6 +4,7 @@
  * S4 '동선 다시 짜기'(F-14) 또는 S5 '수정 완료'(F-12·F-13)가 성공 결과를 초안 저장소에 쓰고 이 화면으로 온다.
  * 날짜 탭·타임라인은 S3(F-07)의 DayTabs·DayTimeline을 그대로 쓰고, 수동 수정 항목에는 '다시 계산됨'을 켠다.
  * 자동 재구성 결과면 핀 유지 안내를 보여준다. '다시 수정'은 들어온 편집 화면으로 돌아간다.
+ * '← 일정 확인'은 S3(/)로 간다. 결과는 이미 초안 저장소에 있으므로 S3에서 저장 전 수정 결과가 그대로 보인다.
  *
  * '저장'은 S3과 같은 저장 동작(useSaveTrip → saveTrip, F-16)을 쓰고 성공하면 S7로 간다.
  * 선택한 날짜의 수정된 동선은 S3(F-08)과 같은 TripMap으로 번호 마커와 연결선을 그린다(F-15).
@@ -22,6 +23,7 @@ import { TripMap } from "@/components/trip/TripMap";
 import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
 import { getDayMarkers } from "@/lib/map";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
+import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
 import type { TripDraft } from "@/types";
 import styles from "./EditResult.module.css";
@@ -49,7 +51,7 @@ export function EditResultScreen({ source }: { source: EditSource | null }) {
       <main className="page">
         <div className="notice">
           <p>확인할 수정 결과가 없습니다.</p>
-          <Link href="/" className="primary-button">
+          <Link href={TRIP_REVIEW_PATH} className="primary-button">
             일정 확인으로 가기
           </Link>
         </div>
@@ -75,6 +77,14 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
   return (
     <main className="page">
       <header className="trip-header">
+        <Link
+          href={TRIP_REVIEW_PATH}
+          className="back-link"
+          aria-disabled={pending || undefined}
+          onClick={(event) => pending && event.preventDefault()}
+        >
+          ← 일정 확인
+        </Link>
         <p className="step-label">S6 · 수정 결과 확인</p>
         <h1>{trip.city_name}</h1>
         <p className="trip-period">
