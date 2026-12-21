@@ -7,7 +7,7 @@
  *   화면 상태는 F-14의 RebuildState로 관리한다. 마지막 유효한 일정과 편집 중인 입력을 따로 두고,
  *   실패하면 편집한 목록을 그대로 두고 다시 시도할 수 있다.
  *
- * 장소·핀 기능은 F-02·F-04(@/lib/place-search, @/lib/trip-places), 재구성은 F-14(@/lib/rebuild/rebuild-itinerary)를 쓴다.
+ * 장소 검색은 S2와 같은 PlaceSearch 컴포넌트(F-02, 국내 카카오·해외 Google)를, 장소·핀 기능은 F-02·F-04(@/lib/trip-places)를, 재구성은 F-14(@/lib/rebuild/rebuild-itinerary)를 쓴다.
  * 성공하면 결과를 초안 저장소(@/lib/draft-store)에 쓰고 S6 수정 결과 확인(/trip/result?from=rebuild)으로 간다.
  * S6의 '다시 수정'은 이 화면으로 돌아오고, 저장소의 결과에서 이어서 편집한다.
  * 다시 짜지 않은 변경은 저장하지 않으므로, S3로 돌아가기 전에 안내하고 확인을 받는다.
@@ -20,7 +20,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Place, TripDraft } from "@/types";
-import { searchPlaces } from "@/lib/place-search";
 import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
 import { saveCurrentDraft } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
@@ -33,6 +32,7 @@ import {
 } from "@/lib/rebuild/rebuild-itinerary";
 import { getListedPlaces, isNewlyAdded } from "@/lib/trip";
 import { getListedMarkers } from "@/lib/map";
+import { PlaceSearch } from "@/components/places/PlaceSearch";
 import { TripMap } from "./TripMap";
 
 /**
@@ -69,9 +69,6 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   }, []);
   // 다시 짜는 중이거나 S6로 이동하는 중에는 S3로 돌아가는 링크도 막아 두 이동이 겹치지 않게 한다.
   const busy = rebuild.pending || leaving;
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Place[]>([]);
-  const searchSeq = useRef(0);
   // 직전 동선 생성 이후 이 화면에서 담은 trip_place id. 시각 비교(isNewlyAdded)는 초 단위라
   // 다시 짜기 직후 같은 초에 담은 장소를 놓치므로, 이 화면에서 담은 장소는 id로도 기록한다.
   const [addedIds, setAddedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -96,14 +93,10 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
     [rebuild.editingDraft, rebuild.lastValidDraft],
   );
 
-  // 입력할 때마다 검색한다. 늦게 도착한 이전 검색 결과는 버린다.
-  useEffect(() => {
-    const seq = ++searchSeq.current;
-    const city = { name: trip.city_name, lat: trip.city_lat, lng: trip.city_lng };
-    searchPlaces(query, city).then((found) => {
-      if (seq === searchSeq.current) setResults(found);
-    });
-  }, [query, trip.city_name, trip.city_lat, trip.city_lng]);
+  const city = useMemo(
+    () => ({ name: trip.city_name, lat: trip.city_lat, lng: trip.city_lng }),
+    [trip.city_name, trip.city_lat, trip.city_lng],
+  );
 
   function edit(next: TripDraft) {
     // 다시 짜는 동안에는 목록을 바꾸지 않는다. 요청 중인 입력과 화면이 어긋나지 않게 하고 중복 요청을 막는다.
@@ -149,8 +142,6 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
     }
   }
 
-  const trimmed = query.trim();
-
   return (
     <main className="page">
       <header className="editor-header">
@@ -166,41 +157,12 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
         )}
       </header>
 
-      <section aria-labelledby={`${ids}-search`}>
-        <h2 id={`${ids}-search`}>장소 검색</h2>
-        <input
-          className="place-search-input"
-          type="search"
-          placeholder="장소 이름·분류·주소로 검색 (예: 시장)"
-          aria-label="장소 검색"
-          autoComplete="off"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        {results.length > 0 && (
-          <ul className="place-search-results" aria-label="장소 검색 결과">
-            {results.map((place) => {
-              const added = findTripPlaceFor(draft, place) !== undefined;
-              return (
-                <li key={place.provider_place_id}>
-                  <span className="stop-name">{place.name}</span>
-                  <span className="stop-category">{place.category}</span>
-                  <button
-                    type="button"
-                    className="small-button"
-                    disabled={added || rebuild.pending || leaving}
-                    aria-label={added ? `${place.name} 담음` : `${place.name} 담기`}
-                    onClick={() => handleAdd(place)}
-                  >
-                    {added ? "담음" : "담기"}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {trimmed && results.length === 0 && <p className="empty">검색 결과가 없습니다.</p>}
-      </section>
+      <PlaceSearch
+        city={city}
+        isAdded={(place: Place) => findTripPlaceFor(draft, place) !== undefined}
+        onAdd={handleAdd}
+        disabled={rebuild.pending || leaving}
+      />
 
       <section aria-labelledby={`${ids}-listed`}>
         <h2 id={`${ids}-listed`}>담은 장소</h2>

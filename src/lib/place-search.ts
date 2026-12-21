@@ -1,81 +1,89 @@
 /**
- * S2·S4 장소 키워드 검색 (F-02, docs/contracts.md의 searchPlaces).
- * 지도 제공자 연동 전까지 개발용 고정 목록에서 찾는다. 좌표는 대략값이며 운영시간은 개발용 가정이다.
- * 제공자를 붙일 때는 비밀 키를 서버 환경 변수로 두고 서버에서 호출한 뒤, 결과를 Place 형태로 변환해 돌려준다.
- * 호출부가 바뀌지 않도록 지금도 Promise를 반환한다.
+ * S2·S4 장소 키워드 검색 (F-02, docs/contracts.md의 searchPlaces). 브라우저에서 부른다.
+ * 서버의 /api/places/search가 여행지 좌표로 제공자(국내 카카오, 해외 Google)를 골라 공통 Place로 돌려준다.
+ * 비밀 키는 서버에만 있다.
+ *
+ * 같은 여행지·검색어는 잠시 기억해 다시 부르지 않고, 응답을 기다리는 같은 검색은 한 요청으로 합친다.
+ * 실패한 검색은 기억하지 않는다(다시 시도하면 새로 부른다).
  */
 import type { CitySelection, Place } from "@/types";
-import { busanSample } from "./sample";
-import { toIsoTimestamp } from "./trip-draft";
+import type { PlaceSearchResponse, PlaceSearchSource, SearchErrorCode, SearchFailure } from "./places/types";
 
-type CatalogPlace = Omit<Place, "fetched_at">;
+export type { PlaceSearchSource } from "./places/types";
 
-/** 부산 샘플(docs/examples/busan-trip.json)의 장소는 같은 ID로 검색되게 한다. */
-const BUSAN_SAMPLE_PLACES: CatalogPlace[] = busanSample.beforeGeneration.places.map(
-  ({ fetched_at: _fetchedAt, ...place }) => place,
-);
-
-/** 개발용 장소. ID는 샘플(…-8000-…)과 겹치지 않게 …-9000-… 대역을 쓴다. 운영시간 정보는 없음(null)으로 둔다. */
-function devPlace(no: number, provider: string, name: string, category: string, address: string, lat: number, lng: number): CatalogPlace {
-  return {
-    id: `00000000-0000-4000-9000-${String(no).padStart(12, "0")}`,
-    provider_place_id: `dev-${provider}`,
-    name,
-    category,
-    address,
-    lat,
-    lng,
-    opening_hours: null,
-  };
+/** 검색 실패. message는 화면에 보여 줄 수 있는 문구다. */
+export class PlaceSearchError extends Error {
+  readonly code: SearchErrorCode;
+  constructor(code: SearchErrorCode, message: string) {
+    super(message);
+    this.name = "PlaceSearchError";
+    this.code = code;
+  }
 }
 
-/** 여행지 이름(trips.city_name) → 장소 목록 */
-const CATALOG: Record<string, CatalogPlace[]> = {
-  부산: [
-    ...BUSAN_SAMPLE_PLACES,
-    devPlace(101, "busan-taejongdae", "태종대", "관광지", "부산광역시 영도구", 35.0532, 129.0874),
-    devPlace(102, "busan-haedong-yonggungsa", "해동 용궁사", "관광지", "부산광역시 기장군", 35.1884, 129.2233),
-    devPlace(103, "busan-gukje-market", "국제시장", "시장", "부산광역시 중구", 35.1013, 129.0286),
-    devPlace(104, "busan-bupyeong-market", "부평깡통시장", "시장", "부산광역시 중구", 35.1016, 129.0262),
-    devPlace(105, "busan-busan-tower", "부산타워", "관광지", "부산광역시 중구", 35.1007, 129.0324),
-    devPlace(106, "busan-songdo-beach", "송도 해수욕장", "관광지", "부산광역시 서구", 35.0757, 129.0172),
-    devPlace(107, "busan-dongbaekseom", "동백섬", "관광지", "부산광역시 해운대구", 35.1531, 129.1522),
-    devPlace(108, "busan-jeonpo-cafe-street", "전포 카페거리", "카페", "부산광역시 부산진구", 35.1554, 129.0645),
-    devPlace(109, "busan-haeundae-market", "해운대 시장", "시장", "부산광역시 해운대구", 35.1622, 129.1631),
-    devPlace(110, "busan-museum-of-art", "부산시립미술관", "미술관", "부산광역시 해운대구", 35.1666, 129.1366),
-  ],
-  서울: [
-    devPlace(201, "seoul-gyeongbokgung", "경복궁", "관광지", "서울특별시 종로구", 37.5796, 126.977),
-    devPlace(202, "seoul-bukchon", "북촌 한옥마을", "관광지", "서울특별시 종로구", 37.5826, 126.9831),
-    devPlace(203, "seoul-gwangjang-market", "광장시장", "시장", "서울특별시 종로구", 37.57, 126.9996),
-    devPlace(204, "seoul-namsan-tower", "N서울타워", "관광지", "서울특별시 용산구", 37.5512, 126.9882),
-    devPlace(205, "seoul-ikseondong", "익선동 카페거리", "카페", "서울특별시 종로구", 37.5743, 126.9897),
-  ],
-  제주: [
-    devPlace(301, "jeju-seongsan", "성산일출봉", "관광지", "제주특별자치도 서귀포시", 33.4581, 126.9426),
-    devPlace(302, "jeju-hyeopjae", "협재 해수욕장", "관광지", "제주특별자치도 제주시", 33.3941, 126.2397),
-    devPlace(303, "jeju-dongmun-market", "동문시장", "시장", "제주특별자치도 제주시", 33.5121, 126.5283),
-    devPlace(304, "jeju-cheonjiyeon", "천지연폭포", "관광지", "제주특별자치도 서귀포시", 33.2469, 126.5545),
-  ],
-};
+export interface PlaceSearchResult {
+  /** 결과를 만든 곳. dev는 개발·테스트용 고정 목록이다. 검색하지 않았으면(빈 검색어) null */
+  source: PlaceSearchSource | null;
+  places: Place[];
+}
 
-const MAX_RESULTS = 20;
+const CLIENT_CACHE_MS = 5 * 60 * 1000;
+const CLIENT_CACHE_MAX = 100;
+const cache = new Map<string, { expiresAt: number; promise: Promise<PlaceSearchResult> }>();
 
-/** 공백과 대소문자 차이를 무시하고 비교한다. ("해운대해수욕장" → "해운대 해수욕장") */
-function normalize(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, "");
+function normalizeQuery(query: string): string {
+  return query.trim().replace(/\s+/g, " ");
+}
+
+/** 응답 본문이 실패 형태면 PlaceSearchError로 바꾼다. */
+export async function readSearchResponse<T extends { ok: true }>(response: Response): Promise<T> {
+  let body: T | SearchFailure | null = null;
+  try {
+    body = (await response.json()) as T | SearchFailure;
+  } catch {
+    // 서버가 JSON이 아닌 응답을 준 경우 아래에서 처리한다.
+  }
+  if (body && body.ok) return body;
+  if (body && body.ok === false) throw new PlaceSearchError(body.code, body.message);
+  throw new PlaceSearchError("PROVIDER_ERROR", `검색 서버 응답을 읽지 못했습니다. (HTTP ${response.status})`);
+}
+
+async function request(query: string, city: CitySelection): Promise<PlaceSearchResult> {
+  const params = new URLSearchParams({ q: query, name: city.name, lat: String(city.lat), lng: String(city.lng) });
+  let response: Response;
+  try {
+    response = await fetch(`/api/places/search?${params}`, { headers: { Accept: "application/json" } });
+  } catch {
+    throw new PlaceSearchError("PROVIDER_ERROR", "네트워크에 연결하지 못했습니다. 연결을 확인하고 다시 검색해 주세요.");
+  }
+  const body = await readSearchResponse<Extract<PlaceSearchResponse, { ok: true }>>(response);
+  return { source: body.source, places: body.places };
+}
+
+/** 검색 결과와 출처(카카오·Google·개발용)를 함께 돌려준다. S2·S4 검색 화면이 출처 표시에 쓴다. */
+export function searchPlacesWithSource(query: string, city: CitySelection): Promise<PlaceSearchResult> {
+  const q = normalizeQuery(query);
+  if (!q) return Promise.resolve({ source: null, places: [] });
+
+  const key = `${city.lat.toFixed(4)},${city.lng.toFixed(4)}|${q.toLowerCase()}`;
+  const now = Date.now();
+  const hit = cache.get(key);
+  if (hit && hit.expiresAt > now) return hit.promise;
+
+  const promise = request(q, city);
+  if (cache.size >= CLIENT_CACHE_MAX) cache.delete(cache.keys().next().value!);
+  cache.set(key, { expiresAt: now + CLIENT_CACHE_MS, promise });
+  // 실패는 기억하지 않는다.
+  promise.catch(() => {
+    if (cache.get(key)?.promise === promise) cache.delete(key);
+  });
+  return promise;
 }
 
 /**
- * 여행지 안에서 키워드로 장소를 찾는다. 이름·분류·주소에 검색어가 들어간 장소를 돌려준다.
- * 빈 검색어나 목록이 없는 여행지는 빈 배열이다. fetched_at은 조회 시각이다.
+ * 여행지 안에서 키워드로 장소를 찾는다 (연동 규격 searchPlaces). 빈 검색어는 빈 배열.
+ * 실패하면 PlaceSearchError를 던진다. 운영시간은 제공자가 준 값만 들어 있고, 없으면 null이다.
  */
-export async function searchPlaces(query: string, city: CitySelection, now: Date = new Date()): Promise<Place[]> {
-  const q = normalize(query);
-  if (!q) return [];
-  const fetchedAt = toIsoTimestamp(now);
-  return (CATALOG[city.name] ?? [])
-    .filter((place) => [place.name, place.category, place.address].some((text) => normalize(text).includes(q)))
-    .slice(0, MAX_RESULTS)
-    .map((place) => ({ ...place, fetched_at: fetchedAt }));
+export async function searchPlaces(query: string, city: CitySelection): Promise<Place[]> {
+  return (await searchPlacesWithSource(query, city)).places;
 }

@@ -906,3 +906,38 @@ section h2 {
   opacity: 0.5;
   cursor: default;
 }
+
+/* ---- 장소 검색 오류·출처 (F-02, S2·S4 공통) ---- */
+.search-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.search-error .field-error {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 개발용 고정 목록 결과. 실제 검색 결과와 헷갈리지 않게 배너 색으로 표시한다. */
+.dev-data-note {
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--banner-text);
+  background: var(--banner-bg);
+  border-radius: 6px;
+}
+
+/* ---- S1 여행지 검색 결과 (F-01): 이름 아래 나라·지역 설명 ---- */
+.search-results .city-name {
+  display: block;
+  font-weight: 600;
+}
+
+.search-results .city-description {
+  display: block;
+  font-size: 13px;
+  color: var(--text-muted);
+}
