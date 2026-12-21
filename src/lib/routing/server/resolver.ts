@@ -207,12 +207,30 @@ function googleOptions(
   return { options: {}, basis: "time_independent" };
 }
 
+/**
+ * 키에 Route Matrix 권한이 없다고 확인된 서버 프로세스에서는 행렬을 다시 시도하지 않는다.
+ * (실제 키에서 computeRoutes는 되지만 computeRouteMatrix만 403 ACCESS_DENIED가 나는 경우가 있다.)
+ */
+let googleMatrixDenied = false;
+
+/** 시험용: 행렬 권한 기억을 지운다 */
+export function resetGoogleMatrixState(): void {
+  googleMatrixDenied = false;
+}
+
 function googleTasks(units: Unique[], stage: number, request: TravelLegsRequest, deps: ResolveDeps): Promise<void>[] {
   const key = deps.config.googleKey!;
   const { ctx } = deps;
   const tasks: Promise<void>[] = [];
   const modeOf = (u: Unique) => (u.attempts[stage] as { mode: GoogleMode }).mode;
-  const useMatrix = request.quality === "plan" && deps.config.googleRouteMatrix;
+  const useMatrix = request.quality === "plan" && deps.config.googleRouteMatrix && !googleMatrixDenied;
+  // 행렬 호출의 권한 오류는 요청 전체를 멈추지 않고 단건 조회로 바꾼다. 그래서 행렬 호출에는 onFailure를 주지 않고,
+  // 권한 오류가 아닌 실패만 직접 넘긴다.
+  const matrixCtx: UpstreamContext = { ...ctx, onFailure: undefined };
+  const single = (u: Unique, mode: GoogleMode, options: GoogleRouteOptions, basis: DepartureBasis) =>
+    googleRoute(ctx, key, u.from, u.to, mode, options).then((route) =>
+      settle(u, route && { travel_mode: route.travel_mode, travel_minutes: route.minutes }, "google", basis),
+    );
 
   for (const group of groupBy(units, (u) => `${modeOf(u)}|${pointKey(u.from)}`).values()) {
     const mode = modeOf(group[0]);
@@ -220,25 +238,33 @@ function googleTasks(units: Unique[], stage: number, request: TravelLegsRequest,
     if (useMatrix && group.length >= 2) {
       for (const row of chunk(group, GOOGLE_MATRIX_MAX_ELEMENTS[mode])) {
         tasks.push(
-          googleMatrixRow(ctx, key, row[0].from, row.map((u) => u.to), mode, options).then((minutes) =>
-            row.forEach((u, k) => {
-              const m = minutes[k];
-              // 행렬 요소에는 차량 종류가 없다. 계획 단계는 분만 쓰므로 대중교통은 bus로 두고, 확정 단계에서 실제 수단을 받는다.
-              const travel_mode = mode === "WALK" ? "walk" : mode === "DRIVE" ? "car" : "bus";
-              settle(u, m === null ? null : { travel_mode, travel_minutes: m }, "google", basis);
-            }),
+          googleMatrixRow(matrixCtx, key, row[0].from, row.map((u) => u.to), mode, options).then(
+            (minutes) =>
+              row.forEach((u, k) => {
+                const m = minutes[k];
+                // 행렬 요소에는 차량 종류가 없다. 계획 단계는 분만 쓰므로 대중교통은 bus로 두고, 확정 단계에서 실제 수단을 받는다.
+                const travel_mode = mode === "WALK" ? "walk" : mode === "DRIVE" ? "car" : "bus";
+                settle(u, m === null ? null : { travel_mode, travel_minutes: m }, "google", basis);
+              }),
+            async (error: unknown) => {
+              const httpDenied =
+                error instanceof TravelServiceError && error.code === "NOT_CONFIGURED" && /HTTP 40[13]/.test(error.message);
+              if (!httpDenied) {
+                ctx.onFailure?.(error);
+                throw error;
+              }
+              if (!googleMatrixDenied) {
+                googleMatrixDenied = true;
+                console.warn("[travel-legs] Route Matrix 권한이 없어 이 서버 프로세스에서는 단건 경로 조회(computeRoutes)를 씁니다.");
+              }
+              await Promise.all(row.map((u) => single(u, mode, options, basis)));
+            },
           ),
         );
       }
       continue;
     }
-    for (const u of group) {
-      tasks.push(
-        googleRoute(ctx, key, u.from, u.to, mode, options).then((route) =>
-          settle(u, route && { travel_mode: route.travel_mode, travel_minutes: route.minutes }, "google", basis),
-        ),
-      );
-    }
+    for (const u of group) tasks.push(single(u, mode, options, basis));
   }
   return tasks;
 }

@@ -4,15 +4,23 @@
  * 좌표의 IANA 시간대(@photostructure/tz-lookup)로 UTC 시각을 구한다. 서머타임도 Intl이 반영한다.
  */
 import tzlookup from "@photostructure/tz-lookup";
+import { isInSouthKorea } from "@/lib/places/region";
 import type { LatLng } from "@/types";
 
+/**
+ * 좌표의 IANA 시간대. 대한민국 좌표는 항상 Asia/Seoul이다.
+ * tz-lookup은 독도(37.24, 131.86)를 Asia/Tokyo로 돌려주므로 국내 판별과 같은 다각형을 먼저 본다.
+ */
 export function timeZoneAt(point: LatLng): string {
-  return tzlookup(point.lat, point.lng);
+  return isInSouthKorea(point) ? "Asia/Seoul" : tzlookup(point.lat, point.lng);
 }
 
-/** 대한민국 좌표인지 (시간대 Asia/Seoul. 북한은 Asia/Pyongyang이라 제외된다) */
+/**
+ * 대한민국 좌표인지. 장소 검색 제공자 선택(F-01·F-02)과 같은 다각형(@/lib/places/region)을 써서,
+ * 카카오로 찾은 국내 장소는 이동시간도 카카오로 조회한다(울릉도·독도·마라도 포함, 북한·쓰시마 제외).
+ */
 export function isDomestic(point: LatLng): boolean {
-  return timeZoneAt(point) === "Asia/Seoul";
+  return isInSouthKorea(point);
 }
 
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;

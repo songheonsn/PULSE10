@@ -90,6 +90,10 @@ async function send(
   }
   const body: unknown = await response.json().catch(() => null);
   if (response.ok) return body;
+  // Google은 잘못된 키를 HTTP 400(reason API_KEY_INVALID)으로 돌려준다. 키 설정 문제이므로 403과 같이 안내한다.
+  if (errorReason(body) === "API_KEY_INVALID") {
+    throw new TravelServiceError("NOT_CONFIGURED", `${label(provider)} 키가 올바르지 않아요. 서버 환경 변수의 키 값을 확인해 주세요.`);
+  }
   if (response.status === 401 || response.status === 403) {
     throw new TravelServiceError(
       "NOT_CONFIGURED",
@@ -98,6 +102,14 @@ async function send(
   }
   if (response.status === 429) throw new TravelServiceError("RATE_LIMITED", `${label(provider)} 호출 한도를 넘었어요.`);
   throw new TravelServiceError("PROVIDER_ERROR", `${label(provider)} 오류(HTTP ${response.status})`, { cause: body });
+}
+
+/** Google 오류 응답의 ErrorInfo.reason (예: API_KEY_INVALID, SERVICE_DISABLED). 없으면 null */
+export function errorReason(body: unknown): string | null {
+  const details = (body as { error?: { details?: { reason?: unknown }[] } } | null)?.error?.details;
+  if (!Array.isArray(details)) return null;
+  const reason = details.find((d) => typeof d?.reason === "string")?.reason;
+  return typeof reason === "string" ? reason : null;
 }
 
 const label = (provider: "kakao" | "google") => (provider === "kakao" ? "카카오모빌리티" : "Google Routes");

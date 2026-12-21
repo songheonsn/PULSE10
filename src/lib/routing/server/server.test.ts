@@ -9,8 +9,10 @@ import { readTravelConfig, type TravelConfig } from "./config";
 import { createTravelHandlerState, handleTravelLegs, parseTravelLegsRequest } from "./handler";
 import { isCrossSiteRequest, readBodyLimited, Semaphore } from "./limits";
 import { matrixElementMinutes } from "./google";
+import { resetGoogleMatrixState } from "./resolver";
+import { errorReason } from "./upstream";
 import { planAttempts } from "./policy";
-import { isDomestic, localToUtc, toRfc3339, transitDeparture, utcToLocal } from "./timezone";
+import { isDomestic, localToUtc, timeZoneAt, toRfc3339, transitDeparture, utcToLocal } from "./timezone";
 
 const NOW = Date.parse("2026-12-19T00:00:00Z");
 const near = (p: { lat: number; lng: number }, dLat: number, dLng: number) => ({ lat: p.lat + dLat, lng: p.lng + dLng });
@@ -42,6 +44,19 @@ async function call(
 const busanPoints = [BUSAN, near(BUSAN, -0.005, -0.04), near(BUSAN, 0, -0.1), near(BUSAN, 0.02, 0.01)];
 
 describe("시간대", () => {
+  test("독도·울릉도·마라도는 국내(시간대 Asia/Seoul), 국내 자동차는 카카오", () => {
+    const busan = { lat: 35.1587, lng: 129.1604 };
+    for (const p of [
+      { lat: 37.2415, lng: 131.8643 }, // 독도 (tz-lookup은 Asia/Tokyo)
+      { lat: 37.4844, lng: 130.9057 }, // 울릉도
+      { lat: 33.1167, lng: 126.2669 }, // 마라도
+    ]) {
+      assert.equal(isDomestic(p), true, JSON.stringify(p));
+      assert.equal(timeZoneAt(p), "Asia/Seoul");
+      const plan = planAttempts(busan, p, "auto", testConfig());
+      assert.ok(plan.ok && plan.attempts.every((a) => a.provider === "kakao"));
+    }
+  });
   test("국내 판별은 Asia/Seoul 좌표만 (북한·쓰시마 제외)", () => {
     assert.equal(isDomestic(BUSAN), true);
     assert.equal(isDomestic({ lat: 33.25, lng: 126.56 }), true); // 서귀포
@@ -368,6 +383,24 @@ describe("Google Route Matrix 요소별 status", () => {
     assert.ok(body.ok && body.legs[0] && body.legs[1]);
   });
 
+  test("키에 행렬 권한이 없으면(실제 키: 403 ACCESS_DENIED) 단건 경로로 바꿔 성공하고, 이후 요청은 행렬을 건너뛴다", async () => {
+    resetGoogleMatrixState();
+    try {
+      const upstream = fakeUpstream({ failWith: { "/distanceMatrix/v2:computeRouteMatrix": 403 } });
+      const state = createTravelHandlerState(() => NOW);
+      const first = await call(req, { config: matrixConfig(), upstream, state });
+      assert.equal(first.status, 200);
+      assert.ok(first.body.ok && first.body.legs.every(Boolean));
+      assert.equal(upstream.log.requests["/distanceMatrix/v2:computeRouteMatrix"], 1);
+      assert.equal(upstream.log.requests["/directions/v2:computeRoutes"], 3);
+      const second = await call(req, { config: matrixConfig(), upstream, state });
+      assert.equal(second.status, 200);
+      assert.equal(upstream.log.requests["/distanceMatrix/v2:computeRouteMatrix"], 1, "다시 시도하지 않는다");
+    } finally {
+      resetGoogleMatrixState();
+    }
+  });
+
   test("요소가 빠진 응답은 제공자 오류", async () => {
     const { status } = await call(req, { config: matrixConfig(), upstream: fakeUpstream({ matrixDropDestination: 1 }) });
     assert.equal(status, 502);
@@ -419,6 +452,13 @@ describe("키·오류·사용량 제한", () => {
     );
     assert.equal(status, 503);
     assert.match(!body.ok ? body.message : "", /GOOGLE_MAPS_API_KEY/);
+  });
+
+  test("Google 잘못된 키(HTTP 400, reason API_KEY_INVALID)는 키 설정 문제(NOT_CONFIGURED)로 알린다", () => {
+    const body = { error: { code: 400, status: "INVALID_ARGUMENT", details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" }] } };
+    assert.equal(errorReason(body), "API_KEY_INVALID");
+    assert.equal(errorReason({ error: { code: 400 } }), null);
+    assert.equal(errorReason(null), null);
   });
 
   test("외부 API 권한 오류(403)는 NOT_CONFIGURED, 서버 오류는 PROVIDER_ERROR", async () => {
