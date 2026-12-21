@@ -13,6 +13,8 @@
 
 import Link from "next/link";
 import { useId, useMemo, useState, useSyncExternalStore } from "react";
+import { PlaceCountBanner } from "@/components/trip/PlaceCountBanner";
+import { subscribeCurrentDraft } from "@/lib/draft-store";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
@@ -24,8 +26,8 @@ import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlace
 import type { TripDraft } from "@/types";
 import styles from "./EditResult.module.css";
 
-// sessionStorage는 탭 안에서 변경 이벤트가 없으므로 화면을 열 때 한 번 읽는다(S2와 같은 방식).
-const subscribe = () => () => {};
+// 초안 저장소가 바뀌면(늦게 도착한 장소 수 판단 F-06 등) 다시 그린다.
+const subscribe = subscribeCurrentDraft;
 const readDraftRaw = () => sessionStorage.getItem(DRAFT_KEY);
 const readOnServer = () => undefined;
 
@@ -95,6 +97,9 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
             : "담은 장소로 동선을 다시 짰어요."}
         </p>
       )}
+
+      {/* F-06: 동선 다시 짜기(F-14) 직후 새 장소 수 판단을 바로 보여준다. 직접 수정(S5)은 장소 수가 바뀌지 않아 S3에서 본 배너와 같다. */}
+      {source === "rebuild" && <PlaceCountBanner trip={trip} editPlacesHref={EDIT_RETURN_PATH.rebuild} />}
 
       {unscheduled.length > 0 && (
         <p className="empty" role="status">
