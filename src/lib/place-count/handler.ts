@@ -22,6 +22,7 @@ import { PlaceCountAiError } from "./claude";
 import type { DailyBudget, RateLimiter, ResultCache } from "./guard";
 import { MAX_BODY_BYTES, type PlaceCountSummary } from "./types";
 import { parseSummary } from "./validate";
+import { clientIp } from "@/lib/server/client-ip";
 
 export type PlaceCountSource = "ai" | "cache" | "disabled";
 
@@ -108,20 +109,8 @@ export function isSameOrigin(request: Request): boolean {
   return hosts.includes(originHost);
 }
 
-/**
- * 신뢰할 프록시가 기록한 클라이언트 IP. 알 수 없으면 null.
- * X-Forwarded-For는 "클라이언트, 프록시1, 프록시2…" 순서로 쌓인다. 클라이언트가 앞쪽에 임의 값을 넣을 수 있으므로
- * 뒤에서 trustedProxyHops번째 값(가장 바깥 신뢰 프록시가 본 주소)만 쓴다.
- */
-export function clientIp(request: Request, trustedProxyHops = 0): string | null {
-  if (trustedProxyHops < 1) return null;
-  const chain = (request.headers.get("x-forwarded-for") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (chain.length < trustedProxyHops) return null;
-  return chain[chain.length - trustedProxyHops] || null;
-}
+/** 신뢰할 프록시 수만큼만 X-Forwarded-For를 읽는다. 장소·여행지 검색 API와 같은 구현을 쓴다(@/lib/server/client-ip). */
+export { clientIp };
 
 /** 본문을 읽으며 상한을 넘는 순간 멈춘다. Content-Length가 크면 읽지 않는다. */
 async function readBody(request: Request, maxBytes = MAX_BODY_BYTES): Promise<string> {

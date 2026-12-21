@@ -4,7 +4,8 @@
  */
 import type { SearchErrorCode, SearchFailure } from "../types";
 import { SearchError } from "./providers";
-import { clientKey, isCrossSiteRequest, RateLimiter } from "./request-guard";
+import { clientIp, trustedProxyHopsFromEnv } from "@/lib/server/client-ip";
+import { isCrossSiteRequest, RateLimiter } from "./request-guard";
 import { describeError } from "./search-service";
 
 const STATUS: Record<SearchErrorCode, number> = {
@@ -37,7 +38,8 @@ export async function handleSearchRequest(
   run: () => Promise<Response>,
 ): Promise<Response> {
   if (isCrossSiteRequest(request)) return jsonFailure("FORBIDDEN", "허용되지 않은 출처의 요청입니다.");
-  const allowed = limiter.take(clientKey(request));
+  // 신뢰할 프록시가 기록한 IP만 쓴다. 알 수 없으면(기본) IP별 제한 없이 전체 상한만 적용한다.
+  const allowed = limiter.take(clientIp(request, trustedProxyHopsFromEnv()));
   if (!allowed.ok) {
     return jsonFailure("RATE_LIMITED", "검색 요청이 너무 많습니다. 잠시 후 다시 검색해 주세요.", {
       "Retry-After": String(allowed.retryAfterSeconds),

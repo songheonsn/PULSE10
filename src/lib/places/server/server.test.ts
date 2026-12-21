@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { SearchError } from "./providers";
 import { isCrossSiteRequest, RateLimiter, TtlCache } from "./request-guard";
+import { handleSearchRequest } from "./route-helpers";
 import { searchCitiesOnServer, searchPlacesOnServer } from "./search-service";
 
 const BUSAN = { name: "부산", lat: 35.1796, lng: 129.0756 };
@@ -186,6 +187,48 @@ describe("호출량 제한", () => {
     assert.equal(limiter.take("c").ok, false); // 전체 3회
     now = 1000;
     assert.equal(limiter.take("a").ok, true);
+  });
+
+  it("클라이언트 IP를 모르면(null) 클라이언트별 제한 없이 전체 상한만 센다", () => {
+    const limiter = new RateLimiter({ windowMs: 1000, perClient: 1, total: 2 }, () => 0);
+    assert.equal(limiter.take(null).ok, true);
+    assert.equal(limiter.take(null).ok, true);
+    assert.equal(limiter.take(null).ok, false);
+  });
+
+  it("X-Forwarded-For 앞쪽 값을 바꿔도 IP별 제한을 피하지 못한다 (F-06과 같은 신뢰 프록시 규칙)", async () => {
+    process.env.PLACE_COUNT_TRUSTED_PROXY_HOPS = "1";
+    const limiter = new RateLimiter({ windowMs: 60_000, perClient: 2, total: 100 }, () => 0);
+    const call = (xff: string) =>
+      handleSearchRequest(
+        new Request("http://localhost:3000/api/places/search", { headers: { host: "localhost:3000", "x-forwarded-for": xff } }),
+        limiter,
+        "test",
+        async () => Response.json({ ok: true }),
+      );
+    assert.equal((await call("1.1.1.1, 203.0.113.7")).status, 200);
+    assert.equal((await call("2.2.2.2, 203.0.113.7")).status, 200);
+    const blocked = await call("3.3.3.3, 203.0.113.7");
+    assert.equal(blocked.status, 429, "위조한 첫 값이 달라도 프록시가 기록한 마지막 값으로 센다");
+    assert.ok(blocked.headers.get("retry-after"));
+    assert.equal((await call("3.3.3.3, 198.51.100.9")).status, 200, "다른 실제 클라이언트는 영향 없음");
+  });
+
+  it("신뢰 프록시 수가 0(기본)이면 X-Forwarded-For를 믿지 않는다", async () => {
+    delete process.env.PLACE_COUNT_TRUSTED_PROXY_HOPS;
+    const limiter = new RateLimiter({ windowMs: 60_000, perClient: 1, total: 3 }, () => 0);
+    const statuses: number[] = [];
+    for (const ip of ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"]) {
+      const response = await handleSearchRequest(
+        new Request("http://localhost:3000/api/places/search", { headers: { host: "localhost:3000", "x-forwarded-for": ip } }),
+        limiter,
+        "test",
+        async () => Response.json({ ok: true }),
+      );
+      statuses.push(response.status);
+    }
+    // 헤더를 바꿔도 클라이언트별 칸이 새로 생기지 않고, 전체 상한(3)에서 막힌다.
+    assert.deepEqual(statuses, [200, 200, 200, 429]);
   });
 
   it("캐시 만료와 최대 개수", async () => {

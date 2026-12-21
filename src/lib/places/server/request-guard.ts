@@ -1,7 +1,8 @@
 /**
  * 검색 API 보호 장치. 서버 전용, 프로세스 메모리에 둔다(서버를 여러 대 띄우면 서버마다 따로 센다).
  * - 출처 확인: 다른 사이트에서 이 서버의 지도 API 할당량을 쓰지 못하게 한다.
- * - 호출량 제한: 클라이언트별 고정 창(fixed window) + 전체 상한
+ * - 호출량 제한: 클라이언트 IP별 고정 창(fixed window) + 전체 상한. IP는 F-06과 같은 신뢰 프록시 규칙으로만 읽는다
+ *   (@/lib/server/client-ip, PLACE_COUNT_TRUSTED_PROXY_HOPS). X-Forwarded-For 첫 값은 위조할 수 있어 믿지 않는다.
  * - 응답 캐시와 진행 중 요청 합치기: 같은 검색을 짧은 시간에 여러 번 해도 지도 API는 한 번만 부른다.
  */
 
@@ -18,12 +19,6 @@ export function isCrossSiteRequest(request: Request): boolean {
   } catch {
     return true;
   }
-}
-
-/** 호출량을 셀 클라이언트 키. 프록시 뒤라면 첫 번째 x-forwarded-for 주소를 쓴다. */
-export function clientKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || request.headers.get("x-real-ip")?.trim() || "local";
 }
 
 export interface RateLimitRule {
@@ -47,19 +42,22 @@ export class RateLimiter {
     this.now = now;
   }
 
-  /** 요청을 허용하면 true를 돌려주고 센다. 넘었으면 false와 다시 시도까지 남은 초 */
-  take(key: string): { ok: true } | { ok: false; retryAfterSeconds: number } {
+  /**
+   * 요청을 허용하면 true를 돌려주고 센다. 넘었으면 false와 다시 시도까지 남은 초.
+   * key가 null(클라이언트 IP를 알 수 없음)이면 클라이언트별 제한은 건너뛰고 전체 상한만 센다(F-06과 같은 규칙).
+   */
+  take(key: string | null): { ok: true } | { ok: false; retryAfterSeconds: number } {
     const t = this.now();
     if (t - this.windowStart >= this.rule.windowMs) {
       this.windowStart = t;
       this.totalCount = 0;
       this.counts.clear();
     }
-    const used = this.counts.get(key) ?? 0;
-    if (used >= this.rule.perClient || this.totalCount >= this.rule.total) {
+    const used = key === null ? 0 : (this.counts.get(key) ?? 0);
+    if ((key !== null && used >= this.rule.perClient) || this.totalCount >= this.rule.total) {
       return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil((this.windowStart + this.rule.windowMs - t) / 1000)) };
     }
-    this.counts.set(key, used + 1);
+    if (key !== null) this.counts.set(key, used + 1);
     this.totalCount += 1;
     return { ok: true };
   }
