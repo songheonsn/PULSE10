@@ -10,14 +10,22 @@
  *
  * 알고리즘 (시간 제약이 있는 다중 경로 오리엔티어링 문제를 휴리스틱으로 푼다. 난수를 쓰지 않아 같은 입력이면 같은 결과)
  * 1. 장소별 체류 분(분류 기본값, 운영시간이 짧으면 줄임)과 배치 가능한 날짜를 구한다. 갈 수 있는 날이 없는 핀은 즉시 실패.
- * 2. 장소 사이 이동 분 행렬을 getTravelLeg로 만든다.
+ * 2. 장소 사이 이동 분 행렬을 만든다. 실제 API 호출을 줄이기 위해 장소마다 가까운 4곳(후보 구간)만 일괄 조회하고
+ *    (getTravelLegs, 방향 없이 한 번), 나머지는 조회 값으로 맞춘 "분 = a + b × 직선 km"로 순서 비교에만 쓴다
+ *    (@/lib/routing/planning-matrix). 일괄 조회 함수가 없으면 예전처럼 모든 방향을 getTravelLeg로 조회한다.
  * 3. 핀 배치: 서로 먼 핀부터 빈 날에 하나씩 씨앗으로 놓고(k-center), 남은 핀은 regret 삽입으로 넣는다.
  *    실패하면 제약이 큰 핀부터 최소 비용 삽입으로 다시 시도한다. 그래도 남는 핀이 있으면 NO_FEASIBLE_ROUTE.
  * 4. 나머지 장소를 regret 삽입으로 넣는다(갈 수 있는 날이 적은 장소를 먼저, 동선이 가장 적게 늘어나는 날·위치에).
  *    빈 날에 기존 배치와 먼 장소를 씨앗으로 먼저 놓는 배치와 씨앗 없는 배치를 함께 만들어 5단계 후 더 나은 쪽을 고른다.
  * 5. 개선: 날짜 안 순서 바꾸기(or-opt·2-opt), 날짜 사이 옮기기·맞바꾸기로 이동·대기 시간을 줄이고,
  *    줄어든 시간에 빠진 장소를 다시 넣는다. 핀이 아닌 장소 하나를 빼서 빠진 장소 둘 이상을 넣을 수 있으면 바꾼다.
+ * 5-1. 검증: 고른 순서에 실제로 조회하지 않은 방향의 구간이 있으면 그 구간만 조회해 행렬을 고치고 3~5단계를 다시 한다
+ *    (최대 MAX_VERIFY_ROUNDS번). 같은 입력이면 같은 결과가 나오므로 고른 순서의 모든 구간이 실제 값으로 비교된다.
  * 6. 확정: 날짜별로 실제 출발 시각을 넣어 getTravelLeg를 다시 부르고 도착 시각을 계산한다.
+ *    시간 안에 못 넣게 되거나 구간에 경로가 없으면 비핀 장소를 빼고 그날을 다시 계산한다. 핀 장소는 빼지 않는다
+ *    (핀끼리 이어지는 구간에 경로가 없거나 핀을 시간 안에 못 넣으면 NO_FEASIBLE_ROUTE, 호출한 화면은 이전 일정을 유지한다).
+ *    확정 단계의 조회는 한 번의 계산 안에서만 쓰는 세션(createLegSession)으로 해, 다시 계산할 때 출발지·도착지·
+ *    출발 시각이 같은 구간은 다시 조회하지 않고, 한 조회가 실패하면 다른 날짜의 새 조회도 시작하지 않는다.
  *    (실제 제공자는 출발 시각에 따라 값이 달라질 수 있다) 맞지 않게 된 핀이 아닌 장소는 뺀다.
  *
  * 비용 = 이동 분 + 대기 분 × 0.3 + 0.5 × (하루 사용 분)² ÷ 하루 길이(날짜 균형).
@@ -26,7 +34,15 @@
 import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
 import { earliestFittingArrive, toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
 import { createUuid, toIsoTimestamp } from "@/lib/trip-draft";
-import { assertTravelLeg, TravelLegError, type GetTravelLeg } from "@/lib/routing/travel-leg";
+import {
+  assertTravelLeg,
+  createLegSession,
+  TravelLegError,
+  type GetTravelLeg,
+  type GetTravelLegs,
+  type LegSession,
+} from "@/lib/routing/travel-leg";
+import { buildPlanningMatrix, legKey, selectCandidatePairs, type MeasuredLegs } from "@/lib/routing/planning-matrix";
 import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, TripPlace } from "@/types";
 
 const RETRY_HINT = "핀이나 장소를 바꾼 뒤 다시 시도해 주세요.";
@@ -42,6 +58,8 @@ const EPS = 1e-6;
 export const MIN_STAY_MINUTES = 30;
 /** 개선 단계 반복 상한. 장소가 많아도 계산이 길어지지 않게 한다. */
 const MAX_IMPROVE_ROUNDS = 6;
+/** 고른 순서를 실제 조회 값으로 검증하며 다시 계획하는 최대 횟수 */
+export const MAX_VERIFY_ROUNDS = 3;
 
 /** 분류별 기본 체류 분. 지도 API에 체류 정보가 없어 분류 이름의 키워드로 정한다. */
 const STAY_RULES: { pattern: RegExp; minutes: number }[] = [
@@ -58,8 +76,10 @@ export function defaultStayMinutes(category: string): number {
 }
 
 export interface PlanItineraryOptions {
-  /** 구간 이동 조회 (화면 연동에서는 공통 getTravelLeg) */
+  /** 구간 이동 조회 (화면 연동에서는 공통 getTravelLeg). 확정 단계에서 실제 출발 시각으로 부른다. */
   travelLeg: GetTravelLeg;
+  /** 여러 구간 일괄 조회(계획 단계, 화면 연동에서는 공통 getTravelLegs). 없으면 모든 방향을 travelLeg로 조회한다. */
+  travelLegs?: GetTravelLegs;
   /** 계산 시각(last_routed_at). 생략하면 현재 시각 */
   now?: Date;
 }
@@ -115,30 +135,66 @@ function buildNodes(draft: TripDraft, dayCount: number): Node[] {
     });
 }
 
-/** 이동 분 행렬. 실제 제공자 연동 시 행렬 API로 바꾸면 호출 수를 줄일 수 있다. */
-async function buildTravelMatrix(nodes: Node[], departure: string, travelLeg: GetTravelLeg): Promise<number[][]> {
-  const matrix = nodes.map(() => nodes.map(() => 0));
+/** 계획용 이동 분 행렬과, 고른 순서를 검증할 때 쓸 조회 상태 */
+interface TravelMatrix {
+  minutes: number[][];
+  /** i→j 방향을 실제로 조회했는지. 모든 방향 조회(예전 방식)면 모두 true */
+  measured: boolean[][];
+  /** 측정하지 않은 방향 구간을 조회해 행렬을 고친다. 고친 구간이 있으면 true */
+  refine(pairs: [number, number][]): Promise<boolean>;
+}
+
+const pointOf = (node: Node) => ({ lat: node.place.lat, lng: node.place.lng });
+
+/** 일괄 조회가 있으면 후보 구간만 조회한 행렬, 없으면 모든 방향을 조회한 행렬 */
+async function buildTravelMatrix(
+  nodes: Node[],
+  departure: string,
+  session: LegSession,
+  travelLegs: GetTravelLegs | undefined,
+): Promise<TravelMatrix> {
+  const points = nodes.map(pointOf);
+  if (!travelLegs) return buildFullMatrix(nodes, departure, session);
+
+  const measuredLegs: MeasuredLegs = new Map();
+  const fetchPairs = async (pairs: [number, number][]) => {
+    const legs = await travelLegs(points, pairs, departure);
+    if (!Array.isArray(legs) || legs.length !== pairs.length) throw new TravelLegError("이동 정보 응답 형식이 다릅니다.");
+    pairs.forEach(([i, j], k) => {
+      const leg = legs[k];
+      measuredLegs.set(legKey(i, j), leg === null ? null : assertTravelLeg(leg).travel_minutes);
+    });
+  };
+  await fetchPairs(selectCandidatePairs(points));
+  const matrix: TravelMatrix = {
+    ...buildPlanningMatrix(points, measuredLegs),
+    async refine(pairs) {
+      const missing = pairs.filter(([i, j]) => !measuredLegs.has(legKey(i, j)));
+      if (missing.length === 0) return false;
+      await fetchPairs(missing);
+      Object.assign(matrix, buildPlanningMatrix(points, measuredLegs));
+      return true;
+    },
+  };
+  return matrix;
+}
+
+/** 예전 방식: 모든 방향 N×(N-1) 구간을 travelLeg로 조회한다(일괄 조회가 없는 시험·개발용). 경로 없음은 Infinity */
+async function buildFullMatrix(nodes: Node[], departure: string, session: LegSession): Promise<TravelMatrix> {
+  const minutes = nodes.map(() => nodes.map(() => 0));
   const jobs: Promise<void>[] = [];
   nodes.forEach((from, i) =>
     nodes.forEach((to, j) => {
       if (i === j) return;
       jobs.push(
-        fetchLeg(travelLeg, from.place, to.place, departure).then((leg) => {
-          matrix[i][j] = leg.travel_minutes;
+        session.get(pointOf(from), pointOf(to), departure).then((leg) => {
+          minutes[i][j] = leg ? leg.travel_minutes : Infinity;
         }),
       );
     }),
   );
   await Promise.all(jobs);
-  return matrix;
-}
-
-async function fetchLeg(travelLeg: GetTravelLeg, from: Place, to: Place, departure: string): Promise<TravelLeg> {
-  try {
-    return assertTravelLeg(await travelLeg({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, departure));
-  } catch (error) {
-    throw error instanceof TravelLegError ? error : new TravelLegError("이동 정보를 불러오지 못했습니다.", { cause: error });
-  }
+  return { minutes, measured: nodes.map(() => nodes.map(() => true)), refine: async () => false };
 }
 
 /** 날짜별 경로를 만들고 고치는 계산기. 경로는 노드 인덱스 배열이다. */
@@ -465,7 +521,7 @@ async function finalizeDay(
   nodes: Node[],
   day: number,
   initial: number[],
-  travelLeg: GetTravelLeg,
+  session: LegSession,
 ): Promise<ItineraryItem[]> {
   const { trip } = draft;
   const dayNo = day + 1;
@@ -476,12 +532,15 @@ async function finalizeDay(
     const items: ItineraryItem[] = [];
     let leave = toMinutes(trip.day_start_time);
     let failedAt = -1;
+    let noRouteAt = -1;
     for (const [k, i] of route.entries()) {
       const node = nodes[i];
       const leg =
-        k === 0
-          ? null
-          : await fetchLeg(travelLeg, nodes[route[k - 1]].place, node.place, `${date}T${addMinutes("00:00", leave)}`);
+        k === 0 ? null : await session.get(pointOf(nodes[route[k - 1]]), pointOf(node), `${date}T${addMinutes("00:00", leave)}`);
+      if (k > 0 && leg === null) {
+        noRouteAt = k;
+        break;
+      }
       const earliest = leave + (leg?.travel_minutes ?? 0);
       const arrive = earliestFittingArrive(trip, node.place, dayNo, earliest, node.stay);
       if (arrive === null) {
@@ -502,6 +561,19 @@ async function finalizeDay(
       });
       leave = arrive + node.stay;
     }
+    if (noRouteAt !== -1) {
+      // 앞 장소 → 이 장소 경로가 없다. 원인인 쪽을 골라 빼고 다시 계산한다. 둘 다 핀이면 실패.
+      const from = route[noRouteAt - 1];
+      const to = route[noRouteAt];
+      const drop = await chooseNoRouteDrop(nodes, route, noRouteAt, `${date}T${addMinutes("00:00", leave)}`, session);
+      if (drop === null) {
+        throw new PlanningError(
+          `핀 장소 ${describe([nodes[from], nodes[to]])} 사이의 이동 경로를 찾지 못해 ${dayNo}일차에 함께 넣지 못했어요.`,
+        );
+      }
+      route = route.filter((i) => i !== drop);
+      continue;
+    }
     if (failedAt === -1) return items;
 
     // 맞지 않게 된 지점까지에서 핀이 아닌 장소를 하나 뺀다(실패 지점 우선, 없으면 그 앞에서 가장 오래 머무는 곳).
@@ -514,6 +586,54 @@ async function finalizeDay(
       : candidates.reduce((a, b) => (nodes[b].stay > nodes[a].stay ? b : a));
     route = route.filter((i) => i !== drop);
   }
+}
+
+/**
+ * 확정 단계에서 route[k-1] → route[k] 경로가 없을 때 뺄 장소. 핀은 빼지 않는다(둘 다 핀이면 null).
+ * 둘 다 비핀이면 어느 쪽이 원인인지 본다. 출발지에서 그다음 장소(route[k+1])로 가는 경로도 없으면 출발지가 원인
+ * (예: 그날 첫 장소에서만 나가는 길이 없음)이므로 출발지를 빼고, 있으면 도착지를 뺀다. 확인 조회는 같은 출발 시각이라
+ * 다시 계산할 때 세션에서 그대로 재사용된다. 다음 장소가 없으면 도착지를 뺀다.
+ */
+async function chooseNoRouteDrop(
+  nodes: Node[],
+  route: number[],
+  k: number,
+  departure: string,
+  session: LegSession,
+): Promise<number | null> {
+  const from = route[k - 1];
+  const to = route[k];
+  if (nodes[from].pinned && nodes[to].pinned) return null;
+  if (nodes[from].pinned) return to;
+  if (nodes[to].pinned) return from;
+  const next = route[k + 1];
+  if (next === undefined) return to;
+  const probe = await session.get(pointOf(nodes[from]), pointOf(nodes[next]), departure);
+  return probe === null ? from : to;
+}
+
+/**
+ * 3~5단계: 핀 배치 → 나머지 장소 배치 → 개선. 같은 행렬이면 항상 같은 결과다.
+ * 핀을 모두 넣지 못하면 빠진 핀 목록을 돌려준다.
+ */
+function planRoutes(trip: Trip, nodes: Node[], matrix: number[][], dayCount: number): RoutePlanner | Node[] {
+  const pinned = placePins(trip, nodes, matrix, dayCount);
+  if (Array.isArray(pinned)) return pinned;
+  const others = nodes.flatMap((n, i) => (!n.pinned && n.days.length > 0 ? [i] : []));
+  // 빈 날에 씨앗을 두고 시작하는 배치(날짜를 고르게 씀)와 씨앗 없이 regret 삽입만 하는 배치(가까운 곳을 모음)를
+  // 모두 만들어 개선한 뒤, 장소가 더 많고 비용이 더 적은 쪽을 쓴다.
+  return [true, false]
+    .map((seed) => {
+      const candidate = pinned.clone();
+      if (seed) candidate.seedEmptyDays(others);
+      candidate.regretInsert(others);
+      improve(candidate, others);
+      return candidate;
+    })
+    .reduce((best, c) => {
+      const diff = c.placed().size - best.placed().size;
+      return diff > 0 || (diff === 0 && c.totalCost() < best.totalCost() - EPS) ? c : best;
+    });
 }
 
 /**
@@ -543,38 +663,42 @@ export async function planItinerary(draft: TripDraft, options: PlanItineraryOpti
     );
   }
 
+  // 이번 계산에서만 쓰는 구간 조회 세션(같은 조회 재사용, 실패 뒤 새 조회 중단). 계산이 끝나면 버린다.
+  const session = createLegSession(options.travelLeg);
   const matrix = await buildTravelMatrix(
     nodes,
     `${trip.start_date}T${trip.day_start_time}`,
-    options.travelLeg,
+    session,
+    options.travelLegs,
   );
 
-  const pinned = placePins(trip, nodes, matrix, dayCount);
-  if (Array.isArray(pinned)) {
+  // 계획 → 고른 순서에 측정하지 않은 구간이 있으면 조회해 행렬을 고치고 다시 계획한다.
+  let planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
+  for (let round = 0; round < MAX_VERIFY_ROUNDS && !Array.isArray(planned); round++) {
+    const routes = planned.routes;
+    const unmeasured = routes.flatMap((route) =>
+      route.slice(1).flatMap((j, k): [number, number][] => (matrix.measured[route[k]][j] ? [] : [[route[k], j]])),
+    );
+    if (!(await matrix.refine(unmeasured))) break;
+    planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
+  }
+  if (Array.isArray(planned)) {
+    // 핀을 못 넣은 이유가 조회하지 않은 구간의 어림값일 수 있으므로, 핀 사이 모든 방향을 조회해 한 번 더 계획한다.
+    const pins = nodes.flatMap((n, i) => (n.pinned ? [i] : []));
+    const pinPairs = pins.flatMap((i) => pins.flatMap((j): [number, number][] => (i !== j && !matrix.measured[i][j] ? [[i, j]] : [])));
+    if (await matrix.refine(pinPairs)) planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
+  }
+  if (Array.isArray(planned)) {
     return noRoute(
-      `핀 장소 ${pinned.length}곳(${describe(pinned)})을 하루 시간(${trip.day_start_time}~${trip.day_end_time})과 운영시간 안에 모두 넣을 수 없어요. ${RETRY_HINT}`,
+      `핀 장소 ${planned.length}곳(${describe(planned)})을 하루 시간(${trip.day_start_time}~${trip.day_end_time})과 운영시간 안에 모두 넣을 수 없어요. ${RETRY_HINT}`,
     );
   }
-  const others = nodes.flatMap((n, i) => (!n.pinned && n.days.length > 0 ? [i] : []));
-  // 빈 날에 씨앗을 두고 시작하는 배치(날짜를 고르게 씀)와 씨앗 없이 regret 삽입만 하는 배치(가까운 곳을 모음)를
-  // 모두 만들어 개선한 뒤, 장소가 더 많고 비용이 더 적은 쪽을 쓴다.
-  const planner = [true, false]
-    .map((seed) => {
-      const candidate = pinned.clone();
-      if (seed) candidate.seedEmptyDays(others);
-      candidate.regretInsert(others);
-      improve(candidate, others);
-      return candidate;
-    })
-    .reduce((best, c) => {
-      const diff = c.placed().size - best.placed().size;
-      return diff > 0 || (diff === 0 && c.totalCost() < best.totalCost() - EPS) ? c : best;
-    });
+  const planner = planned;
 
   let itinerary_items: ItineraryItem[];
   try {
     const perDay = await Promise.all(
-      planner.routes.map((route, day) => finalizeDay(draft, nodes, day, route, options.travelLeg)),
+      planner.routes.map((route, day) => finalizeDay(draft, nodes, day, route, session)),
     );
     itinerary_items = perDay.flat();
   } catch (error) {

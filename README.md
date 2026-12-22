@@ -31,7 +31,23 @@
 | `src/lib/sample.ts` | 부산 샘플을 공통 타입으로 불러오는 `busanSample` |
 | `src/lib/trip.ts` | 일차별 묶기, 날짜·시각 표시 같은 화면 공통 계산 |
 | `src/lib/itinerary/` | F-05 자동 동선 계산(`plan-itinerary.ts`), F-06 장소 수 판단 연결 지점(`place-count.ts`). 화면·F-14는 `@/lib/rebuild/generate-itinerary`의 `generateItinerary`를 부른다. |
-| `src/lib/routing/travel-leg.ts` | F-05·F-13·F-14 공통 `getTravelLeg`. 지금은 개발용 어림값 제공자이며 `ACTIVE_PROVIDER`만 바꿔 실제 이동 서비스로 교체한다. 개발 서버에서 `sessionStorage.setItem("pulse10:dev:routing-fail", "1")`로 이동 조회 실패를 재현할 수 있다. |
+| `src/lib/routing/travel-leg.ts` | F-05·F-13·F-14 공통 `getTravelLeg`(구간 하나, 실제 출발 시각)·`getTravelLegs`(계획용 일괄 조회). 서버 `/api/travel/legs`를 부른다. 개발 서버에서 `sessionStorage.setItem("pulse10:dev:routing-fail", "1")`로 이동 조회 실패를 재현할 수 있다. |
+| `src/lib/routing/server/` | 이동시간 서버 전용 코드: 카카오모빌리티·Google Routes 호출, 이동수단 선택 규칙(`policy.ts`), 현지 시각→UTC(`timezone.ts`), 호출량 제한(`limits.ts`) |
+| `src/lib/routing/planning-matrix.ts` | 동선 계획용 후보 구간 선택과 행렬. 장소마다 가까운 4곳만 조회해 호출량을 줄인다. |
+
+### 이동시간 조회 (F-05·F-13·F-14)
+
+동선 생성(S2)·재구성(S4)·수동 수정(S5)은 모두 서버 `/api/travel/legs`로 실제 이동시간을 받습니다. 키는 `.env.local`에만 두고 서버에서만 씁니다.
+
+| 지역 | 기본 이동수단 | 필요한 키 |
+|---|---|---|
+| 국내 | 자동차(카카오모빌리티 길찾기, 확정 구간은 미래 운행 정보로 현지 출발 시각 반영) | `KAKAO_REST_API_KEY` |
+| 해외 | 직선 1km 이하 도보 → 대중교통 → 자동차, 그 밖은 대중교통 → 자동차(Google Routes) | `GOOGLE_MAPS_API_KEY` + Google Cloud에서 Routes API 사용 설정 |
+
+- 국내 도보·대중교통은 현재 키로 조회할 수 없어 추정하지 않습니다(도보: TMAP 보행자 API 또는 카카오모빌리티 제휴, 대중교통: ODsay 등 또는 Google 지도와 함께 표시할 때 `TRAVEL_GOOGLE_TRANSIT_KR=1`).
+- 키 없이 화면을 맞춰 볼 때는 `TRAVEL_TIME_PROVIDER=dev`를 명시합니다. 이때 화면에 '개발용 어림값'이 표시됩니다. 설정을 바꾸면 `npm run dev`를 다시 시작합니다.
+- 이동시간 결과는 약관상 캐시하지 않습니다. 하루 과금 단위 상한(`TRAVEL_TIME_DAILY_UNITS`, 기본 5000)과 분당 요청 제한이 있습니다. 변수 설명은 [.env.example](.env.example)을 봅니다.
+- 배포(Vercel 등 프록시 하나 뒤)할 때는 `TRAVEL_TIME_TRUSTED_PROXY_HOPS=1`을 넣습니다. 기본값 0이면 위조할 수 있는 IP 헤더를 믿지 않아 IP별 제한이 꺼지고 서버 전체 제한만 남습니다.
 
 ## 문서
 
