@@ -4,6 +4,8 @@
  * 1. 같은 요청 안의 같은 구간(좌표 기준)을 하나로 합친다. 5m 이내 같은 위치는 0분 도보로 채운다(외부 호출 없음).
  * 2. 구간마다 policy.planAttempts로 시도할 제공자 순서를 정한다. 지원하지 않는 수단이면 UNSUPPORTED_MODE.
  * 3. 단계별로 실행한다. 1단계는 모든 구간의 첫 수단, 경로가 없던 구간만 2단계에서 다음 수단 …
+ *    - 국내 auto: (직선 1km 이하면 카카오맵 도보 →) 카카오맵 대중교통 → 카카오 자동차. 도보·대중교통은 구간마다 1건이고
+ *      출발 시각을 보내지 않는다(대중교통은 조회 시점 기준).
  *    - 계획(plan) 단계의 카카오 자동차: 같은 출발지에서 반경 10km 안 목적지가 3곳 이상이면 다중 목적지 1건으로 묶는다.
  *    - 계획 단계의 Google: GOOGLE_ROUTE_MATRIX_ENABLED=1이면 같은 출발지·수단을 행렬 한 줄로 묶는다(과금 요소 수는 같고 요청 수가 준다).
  *    - 확정(exact) 단계: 실제 출발 시각으로 단건 조회한다(카카오 미래 운행 정보, Google 대중교통·교통 반영 자동차).
@@ -23,6 +25,7 @@ import {
   kakaoCarRow,
 } from "./kakao";
 import { kakaoTransitLeg } from "./kakao-transit";
+import { kakaoWalkLeg } from "./kakao-walk";
 import { GOOGLE_MATRIX_MAX_ELEMENTS, googleMatrixRow, googleRoute, type GoogleMode, type GoogleRouteOptions } from "./google";
 import { planAttempts, type Attempt } from "./policy";
 import { localToUtc, timeZoneAt, toRfc3339, transitDeparture } from "./timezone";
@@ -98,7 +101,7 @@ export async function resolveLegs(
     u.attempts = plan.attempts;
   }
   const needs = (provider: Attempt["provider"]) => uniques.some((u) => u.attempts.some((a) => a.provider === provider));
-  if ((needs("kakao") || needs("kakao_transit")) && !config.kakaoKey) {
+  if ((needs("kakao") || needs("kakao_transit") || needs("kakao_walk")) && !config.kakaoKey) {
     throw new TravelServiceError("NOT_CONFIGURED", "국내 이동시간 조회에 필요한 KAKAO_REST_API_KEY가 서버에 설정되지 않았어요.");
   }
   if (needs("google") && !config.googleKey) {
@@ -120,9 +123,10 @@ export async function resolveLegs(
     const pending = uniques.filter((u) => !u.done && u.attempts[stage]);
     const kakao = pending.filter((u) => u.attempts[stage].provider === "kakao");
     const kakaoTransit = pending.filter((u) => u.attempts[stage].provider === "kakao_transit");
+    const kakaoWalk = pending.filter((u) => u.attempts[stage].provider === "kakao_walk");
     const google = pending.filter((u) => u.attempts[stage].provider === "google");
     await settleAll(
-      [...kakaoTransitTasks(kakaoTransit, run), ...kakaoTasks(kakao, request, run), ...googleTasks(google, stage, request, run)],
+      [...kakaoWalkTasks(kakaoWalk, run), ...kakaoTransitTasks(kakaoTransit, run), ...kakaoTasks(kakao, request, run), ...googleTasks(google, stage, request, run)],
       fail,
     );
     if (failure.error !== null) throw failure.error;
@@ -156,6 +160,16 @@ function kakaoTransitTasks(units: Unique[], deps: ResolveDeps): Promise<void>[] 
   return units.map((u) =>
     kakaoTransitLeg(deps.ctx, key, u.from, u.to).then((route) =>
       settle(u, route && { travel_mode: route.travel_mode, travel_minutes: route.minutes }, "kakao", "current_traffic"),
+    ),
+  );
+}
+
+/** 카카오맵 도보 작업 목록. 구간마다 1건, 시각과 무관(time_independent) */
+function kakaoWalkTasks(units: Unique[], deps: ResolveDeps): Promise<void>[] {
+  const key = deps.config.kakaoKey!;
+  return units.map((u) =>
+    kakaoWalkLeg(deps.ctx, key, u.from, u.to).then((minutes) =>
+      settle(u, minutes === null ? null : { travel_mode: "walk", travel_minutes: minutes }, "kakao", "time_independent"),
     ),
   );
 }

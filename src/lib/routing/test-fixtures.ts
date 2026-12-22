@@ -1,6 +1,6 @@
 /**
  * 이동시간 시험용 도구 (npm test 전용, 화면에서 쓰지 않는다). 외부 API를 부르지 않는다.
- * - fakeUpstream: 카카오모빌리티·카카오맵 대중교통·Google Routes 응답을 흉내 내는 fetch. 엔드포인트별 호출 수·과금 단위를 센다.
+ * - fakeUpstream: 카카오모빌리티·카카오맵 대중교통·카카오맵 도보·Google Routes 응답을 흉내 내는 fetch. 엔드포인트별 호출 수·과금 단위를 센다.
  * - providerThroughHandler: 브라우저 제공자 → 서버 처리기 → 가짜 외부 API까지 실제 경로 그대로 잇는다.
  * - makeDraft: 좌표 목록으로 TripDraft를 만든다.
  */
@@ -34,6 +34,11 @@ export interface FakeUpstreamOptions {
    * 반환값이 status 문자열이면 경로 없이 그 status만 돌려준다.
    */
   kakaoTransit?: (from: LatLng, to: LatLng) => KakaoTransitFake | string | null;
+  /**
+   * 카카오맵 도보 응답을 구간별로 정한다. 숫자는 totalTime(초), 문자열은 경로 없이 그 status만 돌려준다.
+   * 없으면 거리 기반 기본 응답(fakeMinutes.walk).
+   */
+  kakaoWalk?: (from: LatLng, to: LatLng) => number | string | null;
   /** 경로가 없는 구간인지 */
   noRoute?: (from: LatLng, to: LatLng) => boolean;
   /** Route Matrix 요소별 오류 status(google.rpc.Status). null이면 정상 */
@@ -50,6 +55,7 @@ export interface KakaoTransitFake {
 }
 
 export const KAKAO_TRANSIT_PATH = "/v2/routing/publictraffic";
+export const KAKAO_WALK_PATH = "/v2/routing/walk";
 
 /** 가짜 소요 분 (거리 기반, 결정적) */
 export const fakeMinutes = {
@@ -84,6 +90,17 @@ export function fakeUpstream(options: FakeUpstreamOptions = {}): { fetch: typeof
       if (failBody) return json(failBody.body, failBody.status);
       const noRoute = options.noRoute ?? (() => false);
 
+      if (endpoint === KAKAO_WALK_PATH) {
+        log.units += 1;
+        const q = url.searchParams;
+        const from = { lat: Number(q.get("start_y")), lng: Number(q.get("start_x")) };
+        const to = { lat: Number(q.get("end_y")), lng: Number(q.get("end_x")) };
+        if (noRoute(from, to)) return json({ status: "ROUTE_RESULT_NOT_FOUND" });
+        const custom = options.kakaoWalk?.(from, to);
+        if (typeof custom === "string") return json({ status: custom });
+        const seconds = custom ?? fakeMinutes.walk(distanceKm(from, to)) * 60;
+        return json({ route: { properties: { totalDistance: Math.round(distanceKm(from, to) * 1300), totalTime: seconds }, legs: [] }, status: "OK" });
+      }
       if (endpoint === KAKAO_TRANSIT_PATH) {
         log.units += 1;
         const q = url.searchParams;

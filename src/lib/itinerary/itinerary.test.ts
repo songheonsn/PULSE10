@@ -13,6 +13,7 @@ import { distanceKm } from "@/lib/routing/dev-estimate";
 import {
   BUSAN,
   KAKAO_TRANSIT_PATH,
+  KAKAO_WALK_PATH,
   fakeMinutes,
   fakeUpstream,
   makeDraft,
@@ -136,6 +137,18 @@ describe("F-05 자동 생성 (국내, 카카오맵 대중교통 → 경로 없�
   });
 });
 
+describe("F-05 자동 생성 (국내, 가까운 구간은 카카오맵 도보)", () => {
+  test("직선 1km 이하 구간은 도보, 그 밖은 대중교통 값으로 배치한다", async () => {
+    const input = makeDraft(scatteredPlaces(6, BUSAN, 1.2, 3), { ...BUSAN_TRIP, end: BUSAN_TRIP.start });
+    const { deps, upstream } = service();
+    const draft = assertValid(input, await computeAutoItinerary(input, deps));
+    assertLegsAreProviderValues(draft, (km) => (km <= 1 ? fakeMinutes.walk(km) : fakeMinutes.transit(km)));
+    assert.ok(draft.itinerary_items.some((i) => i.travel_mode === "walk"), "가까운 구간은 도보");
+    assert.ok(upstream.log.requests[KAKAO_WALK_PATH] > 0);
+    assert.equal(upstream.log.requests["/v1/directions"], undefined, "도보·대중교통 경로가 있으면 자동차를 부르지 않는다");
+  });
+});
+
 describe("F-05 자동 생성 (해외, Google)", () => {
   test("가까운 구간은 도보, 먼 구간은 대중교통, 확정 출발 시각은 파리 현지 → UTC", async () => {
     const places = scatteredPlaces(8, PARIS, 4, 3);
@@ -158,12 +171,12 @@ describe("실패 시 보존", () => {
     [
       "카카오맵 대중교통 권한 없음(403, code -3)",
       { failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 403, body: { code: -3, msg: "disabled" } } } },
-      /카카오맵 키로 대중교통 경로를 조회할 수 없어요\(code -3\)/,
+      /카카오맵 키로 길찾기\(대중교통·도보\)를 조회할 수 없어요\(code -3\)/,
     ],
     [
       "카카오맵 대중교통 호출 한도(400, code -10)",
       { failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 400, body: { code: -10, msg: "API limit has been exceeded." } } } },
-      /카카오맵 대중교통 호출 한도를 넘었어요\(code -10\)/,
+      /카카오맵 길찾기 호출 한도를 넘었어요\(code -10\)/,
     ],
     ["API 키 누락", { config: testConfig({ kakaoKey: null }) }, /KAKAO_REST_API_KEY/],
     ["사용량 한도", { config: testConfig({}, { TRAVEL_TIME_DAILY_UNITS: "2" }) }, /사용량 한도/],

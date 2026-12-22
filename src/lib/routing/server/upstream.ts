@@ -46,7 +46,7 @@ export class SkippedCallError extends Error {
   }
 }
 
-/** kakao: 카카오모빌리티(자동차), kakaomap: 카카오맵 REST(대중교통), google: Google Routes */
+/** kakao: 카카오모빌리티(자동차), kakaomap: 카카오맵 REST(대중교통·도보), google: Google Routes */
 export type Provider = "kakao" | "kakaomap" | "google";
 
 export const LIMIT_MESSAGE = "이동시간 조회 사용량 한도에 도달했어요. 잠시 후 다시 시도해 주세요.";
@@ -143,12 +143,12 @@ function kakaoMapError(body: unknown): TravelServiceError | null {
   const code = kakaoErrorCode(body);
   if (code === null) return null;
   if (KAKAO_LIMIT_CODES.has(code)) {
-    return new TravelServiceError("RATE_LIMITED", `카카오맵 대중교통 호출 한도를 넘었어요(code ${code}). 잠시 후 다시 시도해 주세요.`);
+    return new TravelServiceError("RATE_LIMITED", `카카오맵 길찾기 호출 한도를 넘었어요(code ${code}). 잠시 후 다시 시도해 주세요.`);
   }
   if (KAKAO_DENIED_CODES.has(code)) {
     return new TravelServiceError(
       "NOT_CONFIGURED",
-      `카카오맵 키로 대중교통 경로를 조회할 수 없어요(code ${code}). 카카오 디벨로퍼스에서 카카오맵 사용 설정과 키 값을 확인해 주세요.`,
+      `카카오맵 키로 길찾기(대중교통·도보)를 조회할 수 없어요(code ${code}). 카카오 디벨로퍼스에서 카카오맵 사용 설정과 키 값을 확인해 주세요.`,
     );
   }
   return null;

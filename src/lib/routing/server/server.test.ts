@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { distanceKm } from "../dev-estimate";
-import { BUSAN, fakeMinutes, fakeUpstream, KAKAO_TRANSIT_PATH, PARIS, testConfig, TOKYO } from "../test-fixtures";
+import { BUSAN, fakeMinutes, fakeUpstream, KAKAO_TRANSIT_PATH, KAKAO_WALK_PATH, PARIS, testConfig, TOKYO } from "../test-fixtures";
 import type { TravelLegsFailure, TravelLegsRequest, TravelLegsSuccess } from "../types";
 import { readTravelConfig, type TravelConfig } from "./config";
 import { createTravelHandlerState, handleTravelLegs, parseTravelLegsRequest } from "./handler";
@@ -13,6 +13,7 @@ import { matrixElementMinutes } from "./google";
 import { resetGoogleMatrixState } from "./resolver";
 import { errorReason, TravelServiceError } from "./upstream";
 import { kakaoTransitMode, readKakaoTransit } from "./kakao-transit";
+import { readKakaoWalk } from "./kakao-walk";
 import { planAttempts } from "./policy";
 import { isDomestic, localToUtc, timeZoneAt, toRfc3339, transitDeparture, utcToLocal } from "./timezone";
 
@@ -90,21 +91,21 @@ describe("시간대", () => {
 
 describe("이동수단 선택 규칙", () => {
   const config = testConfig();
-  test("국내 auto는 카카오맵 대중교통 → 카카오 자동차, 명시한 대중교통·자동차는 그 수단만, 도보는 미지원", () => {
+  test("국내 auto: 1km 이하는 카카오맵 도보 → 대중교통 → 자동차, 그 밖은 대중교통 → 자동차. 명시한 수단은 그 수단만", () => {
     assert.deepEqual(planAttempts(BUSAN, busanPoints[1], "auto", config), {
       ok: true,
       domestic: true,
       attempts: [{ provider: "kakao_transit" }, { provider: "kakao" }],
     });
+    const close = planAttempts(BUSAN, near(BUSAN, 0.005, 0), "auto", config); // 약 0.56km
+    assert.deepEqual(close.ok && close.attempts, [{ provider: "kakao_walk" }, { provider: "kakao_transit" }, { provider: "kakao" }]);
     assert.deepEqual(planAttempts(BUSAN, busanPoints[1], "transit", config), {
       ok: true,
       domestic: true,
       attempts: [{ provider: "kakao_transit" }],
     });
     assert.deepEqual(planAttempts(BUSAN, busanPoints[1], "car", config), { ok: true, domestic: true, attempts: [{ provider: "kakao" }] });
-    const walk = planAttempts(BUSAN, busanPoints[1], "walk", config);
-    assert.equal(walk.ok, false);
-    assert.match(!walk.ok ? walk.message : "", /TMAP/);
+    assert.deepEqual(planAttempts(BUSAN, busanPoints[1], "walk", config), { ok: true, domestic: true, attempts: [{ provider: "kakao_walk" }] });
   });
 
 
@@ -269,11 +270,11 @@ describe("국내 자동차 (카카오모빌리티)", () => {
     assert.deepEqual(Object.keys(upstream.log.requests).sort(), ["/v1/directions", KAKAO_TRANSIT_PATH]);
   });
 
-  test("국내 도보 요청은 422 UNSUPPORTED_MODE, 외부 API를 부르지 않는다", async () => {
-    const { status, body, upstream } = await call({ points: busanPoints, pairs: [[0, 1]], departure: "2026-12-21T11:00", quality: "plan", mode: "walk" });
-    assert.equal(status, 422);
-    assert.equal(!body.ok && body.code, "UNSUPPORTED_MODE");
-    assert.equal(upstream.log.calls.length, 0);
+  test("국내 도보 요청은 카카오맵 도보만 조회한다(먼 구간이어도 다른 수단으로 바꾸지 않음)", async () => {
+    const upstream = fakeUpstream({ kakaoWalk: () => "TOO_FAR_AWAY" });
+    const { body } = await call({ points: busanPoints, pairs: [[0, 1]], departure: "2026-12-21T11:00", quality: "plan", mode: "walk" }, { upstream });
+    assert.deepEqual(body.ok && body.legs, [null]);
+    assert.deepEqual(upstream.log.requests, { [KAKAO_WALK_PATH]: 1 });
   });
 });
 
@@ -416,7 +417,7 @@ describe("국내 대중교통 (카카오맵)", () => {
   });
 
   test("한 구간이 한도 오류면 대기 중인 대중교통 호출은 보내지도, 예산을 쓰지도 않는다", async () => {
-    const points = Array.from({ length: 21 }, (_, k) => near(BUSAN, k * 0.004, k * 0.003));
+    const points = Array.from({ length: 21 }, (_, k) => near(BUSAN, k * 0.02, k * 0.015)); // 구간 약 2.6km(도보 먼저 조회 안 함)
     const pairs = Array.from({ length: 20 }, (_, k) => [k, k + 1] as [number, number]);
     const upstream = fakeUpstream({
       latencyMs: 5,
@@ -436,6 +437,88 @@ describe("국내 대중교통 (카카오맵)", () => {
     const { body, upstream } = await call(plan([[0, 1], [0, 1], [1, 0]]));
     assert.equal(body.ok && body.usage.deduplicated, 1);
     assert.equal(upstream.log.requests[KAKAO_TRANSIT_PATH], 2);
+  });
+});
+
+describe("국내 도보 (카카오맵)", () => {
+  const close = near(BUSAN, 0.0012, 0.0010); // 약 160m
+  const req = (points: { lat: number; lng: number }[], pairs: [number, number][], extra: Partial<TravelLegsRequest> = {}): TravelLegsRequest => ({
+    points,
+    pairs,
+    departure: "2026-12-21T11:00",
+    quality: "plan",
+    ...extra,
+  });
+
+  test("직선 1km 이하 구간은 도보를 먼저 조회한다: totalTime(초) 올림, 대중교통·자동차는 부르지 않는다", async () => {
+    const upstream = fakeUpstream({ kakaoWalk: () => 162 });
+    const { body } = await call(req([BUSAN, close], [[0, 1]], { quality: "exact" }), { upstream });
+    assert.deepEqual(body.ok && body.legs[0], { travel_mode: "walk", travel_minutes: 3, provider: "kakao", basis: "time_independent" });
+    assert.deepEqual(upstream.log.requests, { [KAKAO_WALK_PATH]: 1 });
+  });
+
+  test("요청 형식: GET, x=경도·y=위도, 키는 Authorization 헤더로만, 출발 시각은 보내지 않는다", async () => {
+    let auth: string | null = null;
+    const upstream = fakeUpstream();
+    const spy = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      auth = new Headers(init?.headers).get("authorization");
+      assert.equal(init?.method ?? "GET", "GET");
+      return upstream.fetch(input, init);
+    }) as typeof fetch;
+    await call(req([BUSAN, close], [[0, 1]]), { upstream: { fetch: spy, log: upstream.log } });
+    const url = new URL(upstream.log.calls[0].url);
+    assert.equal(url.origin + url.pathname, "https://dapi.kakao.com/v2/routing/walk");
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      start_x: String(BUSAN.lng),
+      start_y: String(BUSAN.lat),
+      end_x: String(close.lng),
+      end_y: String(close.lat),
+    });
+    assert.equal(auth, "KakaoAK test-kakao");
+  });
+
+  test("1km를 넘는 구간은 도보를 조회하지 않는다. 한 요청에 섞이면 가까운 구간만 도보", async () => {
+    const { body, upstream } = await call(req([BUSAN, close, busanPoints[1]], [[0, 1], [0, 2]]));
+    assert.deepEqual(body.ok && body.legs.map((l) => l?.travel_mode), ["walk", "subway"]);
+    assert.deepEqual(upstream.log.requests, { [KAKAO_WALK_PATH]: 1, [KAKAO_TRANSIT_PATH]: 1 });
+  });
+
+  for (const status of ["SAME_POINT", "START_LINK_NOT_FOUND", "END_LINK_NOT_FOUND", "TOO_MANY_SEARCH_LINK", "TOO_FAR_AWAY", "ROUTE_RESULT_NOT_FOUND"]) {
+    test(`도보 경로 없음(${status})이면 대중교통으로 넘어간다`, async () => {
+      const upstream = fakeUpstream({ kakaoWalk: () => status });
+      const { body } = await call(req([BUSAN, close], [[0, 1]]), { upstream });
+      assert.equal(body.ok && body.legs[0]?.travel_mode, "bus");
+      assert.deepEqual(upstream.log.requests, { [KAKAO_WALK_PATH]: 1, [KAKAO_TRANSIT_PATH]: 1 });
+    });
+  }
+
+  test("도보·대중교통 모두 경로가 없으면 자동차로 넘어간다", async () => {
+    const upstream = fakeUpstream({ kakaoWalk: () => "ROUTE_RESULT_NOT_FOUND", noTransit: () => true });
+    const { body } = await call(req([BUSAN, close], [[0, 1]]), { upstream });
+    assert.equal(body.ok && body.legs[0]?.travel_mode, "car");
+    assert.deepEqual(Object.keys(upstream.log.requests).sort(), ["/v1/directions", KAKAO_TRANSIT_PATH, KAKAO_WALK_PATH].sort());
+  });
+
+  for (const [name, status, errorBody, httpStatus, code] of [
+    ["권한 없음(403, code -3)", 403, { code: -3, msg: "disabled" }, 503, "NOT_CONFIGURED"],
+    ["호출 한도(400, code -10)", 400, { code: -10, msg: "API limit has been exceeded." }, 429, "RATE_LIMITED"],
+    ["서버 오류(500)", 500, {}, 502, "PROVIDER_ERROR"],
+  ] as const) {
+    test(`도보 ${name}는 ${code}, 대중교통·자동차로 넘어가지 않는다`, async () => {
+      const upstream = fakeUpstream({ failWithBody: { [KAKAO_WALK_PATH]: { status, body: errorBody } } });
+      const { status: got, body } = await call(req([BUSAN, close], [[0, 1]]), { upstream });
+      assert.equal(got, httpStatus);
+      assert.equal(!body.ok && body.code, code);
+      assert.deepEqual(upstream.log.requests, { [KAKAO_WALK_PATH]: 1 });
+    });
+  }
+
+  test("응답 해석: 알 수 없는 status·totalTime 없음은 제공자 오류", () => {
+    assert.throws(() => readKakaoWalk({ status: "SOMETHING_NEW" }), TravelServiceError);
+    assert.throws(() => readKakaoWalk({ status: "OK", route: { properties: {} } }), TravelServiceError);
+    assert.throws(() => readKakaoWalk(null), TravelServiceError);
+    assert.equal(readKakaoWalk({ status: "OK", route: { properties: { totalTime: 716 } } }), 12);
+    assert.equal(readKakaoWalk({ status: "TOO_FAR_AWAY" }), null);
   });
 });
 

@@ -10,8 +10,8 @@ import type { LatLng, TravelLeg } from "@/types";
 
 /**
  * 요청하는 이동수단.
- * - auto: 서버 규칙으로 고른다(국내: 카카오맵 대중교통 → 경로 없음이면 카카오 자동차,
- *   해외: 가까우면 도보, 아니면 대중교통 → 없으면 자동차). 다음 수단으로 넘어가는 것은 "경로 없음" 응답뿐이다.
+ * - auto: 서버 규칙으로 고른다. 국내·해외 모두 직선 1km 이하면 도보 → 대중교통 → 자동차, 그 밖은 대중교통 → 자동차
+ *   (국내: 도보·대중교통 카카오맵, 자동차 카카오모빌리티 / 해외: 모두 Google). 다음 수단으로 넘어가는 것은 "경로 없음" 응답뿐이다.
  * - walk / transit / car: 그 수단만 조회하고 다른 수단으로 바꾸지 않는다. 지원하지 않는 지역이면 UNSUPPORTED_MODE.
  */
 export type TravelModeRequest = "auto" | "walk" | "transit" | "car";
@@ -42,7 +42,7 @@ export type TravelDataSource = "live" | "dev_estimate";
  * - same_weekday: 대중교통 시간표가 아직 없는 먼 날짜라 같은 요일·같은 현지 시각(가까운 날짜)으로 조회
  * - current_traffic: 조회 시점 기준. 출발 시각이 이미 지났거나 계획 단계인 카카오 자동차(길찾기·다중 목적지)와,
  *   출발 시각을 받지 않는 카카오맵 국내 대중교통(여행 당일 시간표 미반영)
- * - time_independent: 시각을 쓰지 않는 조회(도보, 교통 미반영 자동차, 같은 위치)
+ * - time_independent: 시각을 쓰지 않는 조회(국내·해외 도보, 교통 미반영 자동차, 같은 위치)
  */
 export type DepartureBasis = "scheduled" | "same_weekday" | "current_traffic" | "time_independent";
 
