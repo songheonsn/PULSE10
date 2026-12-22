@@ -22,6 +22,7 @@ import {
   kakaoCarLeg,
   kakaoCarRow,
 } from "./kakao";
+import { kakaoTransitLeg } from "./kakao-transit";
 import { GOOGLE_MATRIX_MAX_ELEMENTS, googleMatrixRow, googleRoute, type GoogleMode, type GoogleRouteOptions } from "./google";
 import { planAttempts, type Attempt } from "./policy";
 import { localToUtc, timeZoneAt, toRfc3339, transitDeparture } from "./timezone";
@@ -97,7 +98,7 @@ export async function resolveLegs(
     u.attempts = plan.attempts;
   }
   const needs = (provider: Attempt["provider"]) => uniques.some((u) => u.attempts.some((a) => a.provider === provider));
-  if (needs("kakao") && !config.kakaoKey) {
+  if ((needs("kakao") || needs("kakao_transit")) && !config.kakaoKey) {
     throw new TravelServiceError("NOT_CONFIGURED", "국내 이동시간 조회에 필요한 KAKAO_REST_API_KEY가 서버에 설정되지 않았어요.");
   }
   if (needs("google") && !config.googleKey) {
@@ -118,8 +119,12 @@ export async function resolveLegs(
   for (let stage = 0; stage < maxStages; stage++) {
     const pending = uniques.filter((u) => !u.done && u.attempts[stage]);
     const kakao = pending.filter((u) => u.attempts[stage].provider === "kakao");
+    const kakaoTransit = pending.filter((u) => u.attempts[stage].provider === "kakao_transit");
     const google = pending.filter((u) => u.attempts[stage].provider === "google");
-    await settleAll([...kakaoTasks(kakao, request, run), ...googleTasks(google, stage, request, run)], fail);
+    await settleAll(
+      [...kakaoTransitTasks(kakaoTransit, run), ...kakaoTasks(kakao, request, run), ...googleTasks(google, stage, request, run)],
+      fail,
+    );
     if (failure.error !== null) throw failure.error;
   }
 
@@ -141,6 +146,19 @@ const settle = (u: Unique, leg: Omit<ResolvedLeg, "provider" | "basis"> | null, 
     u.done = true;
   }
 };
+
+/**
+ * 카카오맵 대중교통 작업 목록. 계획·확정 단계 모두 구간마다 1건이다(다중 목적지·출발 시각 인자가 없다).
+ * 결과는 조회 시점 기준이라 반영 방식은 current_traffic이다.
+ */
+function kakaoTransitTasks(units: Unique[], deps: ResolveDeps): Promise<void>[] {
+  const key = deps.config.kakaoKey!;
+  return units.map((u) =>
+    kakaoTransitLeg(deps.ctx, key, u.from, u.to).then((route) =>
+      settle(u, route && { travel_mode: route.travel_mode, travel_minutes: route.minutes }, "kakao", "current_traffic"),
+    ),
+  );
+}
 
 /** 카카오 자동차 작업 목록 */
 function kakaoTasks(units: Unique[], request: TravelLegsRequest, deps: ResolveDeps): Promise<void>[] {

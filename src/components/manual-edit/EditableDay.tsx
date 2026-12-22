@@ -16,6 +16,7 @@ import type { FormEvent } from "react";
 import type { DayTabItem } from "@/components/trip/DayTabs";
 import type { DaySchedule, TimelineEntry } from "@/lib/trip";
 import { TRAVEL_MODE_LABEL } from "@/lib/trip";
+import { DOMESTIC_TRANSIT_NOTICE, hasDomesticTransitLeg } from "@/lib/routing/transit-notice";
 import type { LocalTime, Trip, Uuid } from "@/types";
 import { useReorderDrag, type DragState, type EdgeDirection } from "./use-reorder-drag";
 import styles from "./ManualEdit.module.css";
@@ -226,6 +227,7 @@ export function EditableDay(props: EditableDayProps) {
         </ol>
       )}
       <p className="day-total">총 이동 {day.total_travel_minutes}분</p>
+      {hasDomesticTransitLeg(day) && <p className="day-note">{DOMESTIC_TRANSIT_NOTICE}</p>}
 
       {drag && <DragOverlay drag={drag} dayNo={day.day_no} bounds={getEdgeBounds()} />}
     </>

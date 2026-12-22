@@ -3,14 +3,16 @@
  */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { BUSAN, fakeUpstream, PARIS, testConfig, TOKYO } from "../test-fixtures";
+import { distanceKm } from "../dev-estimate";
+import { BUSAN, fakeMinutes, fakeUpstream, KAKAO_TRANSIT_PATH, PARIS, testConfig, TOKYO } from "../test-fixtures";
 import type { TravelLegsFailure, TravelLegsRequest, TravelLegsSuccess } from "../types";
 import { readTravelConfig, type TravelConfig } from "./config";
 import { createTravelHandlerState, handleTravelLegs, parseTravelLegsRequest } from "./handler";
 import { isCrossSiteRequest, readBodyLimited, Semaphore } from "./limits";
 import { matrixElementMinutes } from "./google";
 import { resetGoogleMatrixState } from "./resolver";
-import { errorReason } from "./upstream";
+import { errorReason, TravelServiceError } from "./upstream";
+import { kakaoTransitMode, readKakaoTransit } from "./kakao-transit";
 import { planAttempts } from "./policy";
 import { isDomestic, localToUtc, timeZoneAt, toRfc3339, transitDeparture, utcToLocal } from "./timezone";
 
@@ -44,7 +46,7 @@ async function call(
 const busanPoints = [BUSAN, near(BUSAN, -0.005, -0.04), near(BUSAN, 0, -0.1), near(BUSAN, 0.02, 0.01)];
 
 describe("시간대", () => {
-  test("독도·울릉도·마라도는 국내(시간대 Asia/Seoul), 국내 자동차는 카카오", () => {
+  test("독도·울릉도·마라도는 국내(시간대 Asia/Seoul), 국내 이동은 카카오(대중교통·자동차)", () => {
     const busan = { lat: 35.1587, lng: 129.1604 };
     for (const p of [
       { lat: 37.2415, lng: 131.8643 }, // 독도 (tz-lookup은 Asia/Tokyo)
@@ -54,7 +56,7 @@ describe("시간대", () => {
       assert.equal(isDomestic(p), true, JSON.stringify(p));
       assert.equal(timeZoneAt(p), "Asia/Seoul");
       const plan = planAttempts(busan, p, "auto", testConfig());
-      assert.ok(plan.ok && plan.attempts.every((a) => a.provider === "kakao"));
+      assert.ok(plan.ok && plan.attempts.every((a) => a.provider === "kakao_transit" || a.provider === "kakao"));
     }
   });
   test("국내 판별은 Asia/Seoul 좌표만 (북한·쓰시마 제외)", () => {
@@ -88,22 +90,23 @@ describe("시간대", () => {
 
 describe("이동수단 선택 규칙", () => {
   const config = testConfig();
-  test("국내 auto는 카카오 자동차만, 도보·대중교통은 미지원으로 알린다", () => {
+  test("국내 auto는 카카오맵 대중교통 → 카카오 자동차, 명시한 대중교통·자동차는 그 수단만, 도보는 미지원", () => {
     assert.deepEqual(planAttempts(BUSAN, busanPoints[1], "auto", config), {
       ok: true,
       domestic: true,
-      attempts: [{ provider: "kakao" }],
+      attempts: [{ provider: "kakao_transit" }, { provider: "kakao" }],
     });
+    assert.deepEqual(planAttempts(BUSAN, busanPoints[1], "transit", config), {
+      ok: true,
+      domestic: true,
+      attempts: [{ provider: "kakao_transit" }],
+    });
+    assert.deepEqual(planAttempts(BUSAN, busanPoints[1], "car", config), { ok: true, domestic: true, attempts: [{ provider: "kakao" }] });
     const walk = planAttempts(BUSAN, busanPoints[1], "walk", config);
     assert.equal(walk.ok, false);
     assert.match(!walk.ok ? walk.message : "", /TMAP/);
-    assert.equal(planAttempts(BUSAN, busanPoints[1], "transit", config).ok, false);
   });
 
-  test("국내 Google 대중교통은 설정했을 때만 먼저 시도한다", () => {
-    const plan = planAttempts(BUSAN, busanPoints[1], "auto", { ...config, googleTransitInKorea: true });
-    assert.deepEqual(plan.ok && plan.attempts, [{ provider: "google", mode: "TRANSIT" }, { provider: "kakao" }]);
-  });
 
   test("해외 auto: 1km 이하는 도보 → 대중교통 → 자동차, 그 밖은 대중교통 → 자동차", () => {
     const close = planAttempts(PARIS, near(PARIS, 0.005, 0), "auto", config);
@@ -221,7 +224,7 @@ describe("요청 검증", () => {
 describe("국내 자동차 (카카오모빌리티)", () => {
   test("계획: 같은 출발지 목적지 3곳 이상은 다중 목적지 1건으로 묶는다", async () => {
     const pairs: [number, number][] = [[0, 1], [0, 2], [0, 3], [1, 2]];
-    const { body, upstream } = await call({ points: busanPoints, pairs, departure: "2026-12-21T11:00", quality: "plan" });
+    const { body, upstream } = await call({ points: busanPoints, pairs, departure: "2026-12-21T11:00", quality: "plan", mode: "car" });
     assert.equal(body.ok, true);
     if (!body.ok) return;
     assert.equal(body.source, "live");
@@ -234,7 +237,7 @@ describe("국내 자동차 (카카오모빌리티)", () => {
   });
 
   test("확정: 미래 출발이면 미래 운행 정보 길찾기에 현지(KST) 시각을 보낸다", async () => {
-    const { body, upstream } = await call({ points: busanPoints, pairs: [[0, 1]], departure: "2026-12-21T13:25", quality: "exact" });
+    const { body, upstream } = await call({ points: busanPoints, pairs: [[0, 1]], departure: "2026-12-21T13:25", quality: "exact", mode: "car" });
     assert.equal(body.ok && body.legs[0]?.basis, "scheduled");
     const url = new URL(upstream.log.calls[0].url);
     assert.equal(url.pathname, "/v1/future/directions");
@@ -243,14 +246,14 @@ describe("국내 자동차 (카카오모빌리티)", () => {
   });
 
   test("확정: 이미 지난 출발 시각이면 현재 교통 기준 길찾기", async () => {
-    const { body, upstream } = await call({ points: busanPoints, pairs: [[0, 1]], departure: "2026-12-01T11:00", quality: "exact" });
+    const { body, upstream } = await call({ points: busanPoints, pairs: [[0, 1]], departure: "2026-12-01T11:00", quality: "exact", mode: "car" });
     assert.equal(body.ok && body.legs[0]?.basis, "current_traffic");
     assert.equal(upstream.log.calls[0].endpoint, "/v1/directions");
   });
 
   test("같은 구간은 한 번만, 5m 이내 같은 위치는 조회 없이 0분", async () => {
     const points = [BUSAN, busanPoints[1], { lat: BUSAN.lat + 0.00001, lng: BUSAN.lng }];
-    const { body, upstream } = await call({ points, pairs: [[0, 1], [0, 1], [0, 2]], departure: "2026-12-21T11:00", quality: "exact" });
+    const { body, upstream } = await call({ points, pairs: [[0, 1], [0, 1], [0, 2]], departure: "2026-12-21T11:00", quality: "exact", mode: "car" });
     assert.equal(body.ok, true);
     if (!body.ok) return;
     assert.equal(upstream.log.calls.length, 1);
@@ -259,10 +262,11 @@ describe("국내 자동차 (카카오모빌리티)", () => {
     assert.equal(body.usage.deduplicated, 2);
   });
 
-  test("경로가 없으면 null (추정하지 않음)", async () => {
+  test("대중교통·자동차 모두 경로가 없으면 null (추정하지 않음)", async () => {
     const upstream = fakeUpstream({ noRoute: () => true });
     const { body } = await call({ points: busanPoints, pairs: [[0, 1]], departure: "2026-12-21T11:00", quality: "plan" }, { upstream });
     assert.deepEqual(body.ok && body.legs, [null]);
+    assert.deepEqual(Object.keys(upstream.log.requests).sort(), ["/v1/directions", KAKAO_TRANSIT_PATH]);
   });
 
   test("국내 도보 요청은 422 UNSUPPORTED_MODE, 외부 API를 부르지 않는다", async () => {
@@ -270,6 +274,168 @@ describe("국내 자동차 (카카오모빌리티)", () => {
     assert.equal(status, 422);
     assert.equal(!body.ok && body.code, "UNSUPPORTED_MODE");
     assert.equal(upstream.log.calls.length, 0);
+  });
+});
+
+describe("국내 대중교통 (카카오맵)", () => {
+  const plan = (pairs: [number, number][], extra: Partial<TravelLegsRequest> = {}): TravelLegsRequest => ({
+    points: busanPoints,
+    pairs,
+    departure: "2026-12-21T11:00",
+    quality: "plan",
+    ...extra,
+  });
+  const route = (type: "BUS" | "SUBWAY" | "BUS_AND_SUBWAY", totalTime: number, steps: ["BUS" | "SUBWAY" | "WALKING", number][] = []) =>
+    ({ type, totalTime, steps }) as const;
+
+  test("버스·지하철·혼합 경로: 가장 빠른 경로의 총 소요시간(초)을 분으로 올림, 혼합은 가장 오래 타는 승차 구간 기준", async () => {
+    const byDestination = new Map<number, ReturnType<typeof route>>([
+      [1, route("BUS", 1501, [["WALKING", 200], ["BUS", 1200], ["WALKING", 101]])], // 25분 1초 → 26분
+      [2, route("SUBWAY", 1800, [["WALKING", 300], ["SUBWAY", 1500]])],
+      [3, route("BUS_AND_SUBWAY", 2400, [["BUS", 900], ["WALKING", 120], ["SUBWAY", 1200], ["WALKING", 180]])], // 지하철이 더 길다
+    ]);
+    const upstream = fakeUpstream({
+      kakaoTransit: (_, to) => byDestination.get(busanPoints.findIndex((p) => p.lat === to.lat && p.lng === to.lng)) ?? null,
+    });
+    const { body } = await call(plan([[0, 1], [0, 2], [0, 3]]), { upstream });
+    assert.equal(body.ok, true);
+    if (!body.ok) return;
+    assert.deepEqual(
+      body.legs.map((l) => l && [l.travel_mode, l.travel_minutes, l.provider, l.basis]),
+      [
+        ["bus", 26, "kakao", "current_traffic"],
+        ["subway", 30, "kakao", "current_traffic"],
+        ["subway", 40, "kakao", "current_traffic"],
+      ],
+    );
+    // 대중교통 경로가 있으면 자동차는 부르지 않는다. 구간마다 1건
+    assert.deepEqual(upstream.log.requests, { [KAKAO_TRANSIT_PATH]: 3 });
+    assert.deepEqual(body.usage, { upstream_requests: 3, billable_units: 3, deduplicated: 0 });
+  });
+
+  test("혼합 경로에서 버스를 더 오래 타면 버스, 응답의 여러 경로 중 가장 빠른 경로를 고른다", async () => {
+    const upstream = fakeUpstream({ kakaoTransit: () => route("BUS_AND_SUBWAY", 3000, [["SUBWAY", 600], ["BUS", 1800]]) });
+    const { body } = await call(plan([[0, 1]]), { upstream });
+    // 가짜 응답은 첫 경로로 더 느린(+600초) 버스 경로를 함께 준다
+    assert.deepEqual(body.ok && body.legs[0] && [body.legs[0].travel_mode, body.legs[0].travel_minutes], ["bus", 50]);
+  });
+
+  test("요청 형식: GET, 좌표는 x=경도·y=위도, 키는 Authorization 헤더로만, 출발 시각은 보내지 않는다", async () => {
+    let auth: string | null = null;
+    const upstream = fakeUpstream();
+    const spy = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      auth = new Headers(init?.headers).get("authorization");
+      assert.equal(init?.method ?? "GET", "GET");
+      return upstream.fetch(input, init);
+    }) as typeof fetch;
+    await call(plan([[0, 1]], { quality: "exact" }), { upstream: { fetch: spy, log: upstream.log } });
+    const url = new URL(upstream.log.calls[0].url);
+    assert.equal(url.origin + url.pathname, "https://dapi.kakao.com/v2/routing/publictraffic");
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      start_x: String(BUSAN.lng),
+      start_y: String(BUSAN.lat),
+      end_x: String(busanPoints[1].lng),
+      end_y: String(busanPoints[1].lat),
+    });
+    assert.equal(auth, "KakaoAK test-kakao");
+    assert.ok(!url.toString().includes("test-kakao"));
+  });
+
+  for (const status of ["NO_RESULTS", "STARTNODES_NULL", "ENDNODES_NULL", "EQUAL_POINTS"]) {
+    test(`경로 없음(${status})인 구간만 카카오 자동차로 넘어간다`, async () => {
+      const upstream = fakeUpstream({ kakaoTransit: (_, to) => (to.lat === busanPoints[2].lat ? status : null) });
+      const { body } = await call(plan([[0, 1], [0, 2], [1, 3]]), { upstream });
+      assert.equal(body.ok, true);
+      if (!body.ok) return;
+      assert.deepEqual(body.legs.map((l) => l?.travel_mode), ["subway", "car", "subway"]); // 기본 가짜 응답: 3km 초과 지하철
+      assert.equal(upstream.log.requests[KAKAO_TRANSIT_PATH], 3);
+      assert.equal(upstream.log.requests["/v1/directions"], 1, "경로 없던 1구간만 자동차 조회");
+      assert.equal(body.legs[1]?.travel_minutes, fakeMinutes.car(distanceKm(BUSAN, busanPoints[2])));
+    });
+  }
+
+  test("확정 단계의 자동차 전환은 미래 운행 정보(현지 출발 시각)로 조회한다", async () => {
+    const upstream = fakeUpstream({ noTransit: () => true });
+    const { body } = await call(plan([[0, 1]], { quality: "exact", departure: "2026-12-21T13:25" }), { upstream });
+    assert.equal(body.ok && body.legs[0]?.travel_mode, "car");
+    assert.equal(body.ok && body.legs[0]?.basis, "scheduled");
+    assert.deepEqual(upstream.log.calls.map((c) => c.endpoint), [KAKAO_TRANSIT_PATH, "/v1/future/directions"]);
+  });
+
+  test("대중교통을 명시하면 경로가 없어도 자동차로 바꾸지 않는다(null)", async () => {
+    const upstream = fakeUpstream({ noTransit: () => true });
+    const { body } = await call(plan([[0, 1], [1, 2]], { mode: "transit" }), { upstream });
+    assert.deepEqual(body.ok && body.legs, [null, null]);
+    assert.deepEqual(upstream.log.requests, { [KAKAO_TRANSIT_PATH]: 2 });
+  });
+
+  test("대중교통 명시 + 정상 경로는 그 수단으로 돌려준다", async () => {
+    const upstream = fakeUpstream({ kakaoTransit: () => route("BUS", 900, [["BUS", 800]]) });
+    const { body } = await call(plan([[0, 1]], { mode: "transit" }), { upstream });
+    assert.deepEqual(body.ok && body.legs[0] && [body.legs[0].travel_mode, body.legs[0].travel_minutes], ["bus", 15]);
+    assert.deepEqual(upstream.log.requests, { [KAKAO_TRANSIT_PATH]: 1 });
+  });
+
+  for (const [name, status, errorBody, httpStatus, code] of [
+    ["잘못된 앱 키(401, code -401)", 401, { code: -401, msg: "InvalidAppKey" }, 503, "NOT_CONFIGURED"],
+    ["기능 미활성·호출 미허용(403, code -3)", 403, { code: -3, msg: "disabled OPEN_MAP_AND_LOCAL service" }, 503, "NOT_CONFIGURED"],
+    ["API 권한 없음(403, code -5)", 403, { code: -5, msg: "no permission" }, 503, "NOT_CONFIGURED"],
+    ["허용 요청 횟수 초과(400, code -10)", 400, { code: -10, msg: "API limit has been exceeded." }, 429, "RATE_LIMITED"],
+    ["유료 한도 금액 초과(400, code -11)", 400, { code: -11, msg: "over budget" }, 429, "RATE_LIMITED"],
+    ["HTTP 429", 429, {}, 429, "RATE_LIMITED"],
+    ["내부 오류(400, code -1)", 400, { code: -1, msg: "internal error" }, 502, "PROVIDER_ERROR"],
+    ["점검 중(503, code -9798)", 503, { code: -9798, msg: "maintenance" }, 502, "PROVIDER_ERROR"],
+  ] as const) {
+    test(`${name}는 ${code}, 경로 없음으로 보지 않고 자동차로 넘어가지 않는다`, async () => {
+      const upstream = fakeUpstream({ failWithBody: { [KAKAO_TRANSIT_PATH]: { status, body: errorBody } } });
+      const { status: got, body } = await call(plan([[0, 1]]), { upstream });
+      assert.equal(got, httpStatus);
+      assert.equal(!body.ok && body.code, code);
+      assert.ok(!(!body.ok && body.message.includes("test-kakao")), "키 값은 메시지에 넣지 않는다");
+      assert.equal(upstream.log.requests["/v1/directions"], undefined);
+      assert.equal(upstream.log.requests["/v1/destinations/directions"], undefined);
+    });
+  }
+
+  for (const status of ["INVALID_REQUEST", "SOMETHING_NEW"]) {
+    test(`응답 status ${status}는 제공자 오류(502)`, async () => {
+      const upstream = fakeUpstream({ kakaoTransit: () => status });
+      const { status: got, body } = await call(plan([[0, 1]]), { upstream });
+      assert.equal(got, 502);
+      assert.equal(!body.ok && body.code, "PROVIDER_ERROR");
+      assert.equal(upstream.log.requests["/v1/directions"], undefined);
+    });
+  }
+
+  test("응답 해석: OK인데 경로가 없거나 총 소요시간이 없으면 형식 오류", () => {
+    assert.throws(() => readKakaoTransit({ status: "OK", routes: [] }), TravelServiceError);
+    assert.throws(() => readKakaoTransit({ status: "OK", routes: [{ properties: { type: "BUS" } }] }), TravelServiceError);
+    assert.throws(() => readKakaoTransit(null), TravelServiceError);
+    assert.equal(readKakaoTransit({ status: "NO_RESULTS" }), null);
+    assert.equal(kakaoTransitMode({ properties: { type: "BUS_AND_SUBWAY" } }), "bus", "승차 구간 정보가 없는 혼합 경로");
+  });
+
+  test("한 구간이 한도 오류면 대기 중인 대중교통 호출은 보내지도, 예산을 쓰지도 않는다", async () => {
+    const points = Array.from({ length: 21 }, (_, k) => near(BUSAN, k * 0.004, k * 0.003));
+    const pairs = Array.from({ length: 20 }, (_, k) => [k, k + 1] as [number, number]);
+    const upstream = fakeUpstream({
+      latencyMs: 5,
+      failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 400, body: { code: -10, msg: "API limit has been exceeded." } } },
+    });
+    const state = { ...createTravelHandlerState(() => NOW), semaphore: new Semaphore(2) };
+    const config = testConfig();
+    const { status, body } = await call({ points, pairs, departure: "2026-12-21T11:00", quality: "plan" }, { upstream, state, config });
+    assert.equal(status, 429);
+    assert.equal(!body.ok && body.code, "RATE_LIMITED");
+    assert.ok(upstream.log.calls.length <= 2, `보낸 요청 ${upstream.log.calls.length}건`);
+    const used = config.limits.dailyUnits - state.budget.remaining(null, Infinity, config.limits.dailyUnits);
+    assert.ok(used <= 2, `예산 차감 ${used}단위`);
+  });
+
+  test("같은 구간은 한 번만 조회한다", async () => {
+    const { body, upstream } = await call(plan([[0, 1], [0, 1], [1, 0]]));
+    assert.equal(body.ok && body.usage.deduplicated, 1);
+    assert.equal(upstream.log.requests[KAKAO_TRANSIT_PATH], 2);
   });
 });
 
@@ -462,9 +628,10 @@ describe("키·오류·사용량 제한", () => {
   });
 
   test("외부 API 권한 오류(403)는 NOT_CONFIGURED, 서버 오류는 PROVIDER_ERROR", async () => {
-    const denied = await call(base, { upstream: fakeUpstream({ failWith: { "/v1/directions": 403 } }) });
+    const car = { ...base, mode: "car" as const };
+    const denied = await call(car, { upstream: fakeUpstream({ failWith: { "/v1/directions": 403 } }) });
     assert.equal(!denied.body.ok && denied.body.code, "NOT_CONFIGURED");
-    const broken = await call(base, { upstream: fakeUpstream({ failWith: { "/v1/directions": 500 } }) });
+    const broken = await call(car, { upstream: fakeUpstream({ failWith: { "/v1/directions": 500 } }) });
     assert.equal(broken.status, 502);
     assert.equal(!broken.body.ok && broken.body.code, "PROVIDER_ERROR");
   });

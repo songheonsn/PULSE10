@@ -6,6 +6,7 @@
  *   보내는 중인 호출도 함께 끊는다.
  * - 시간 초과를 건다.
  * - HTTP 오류를 TravelServiceError로 바꾼다. 키 값은 오류 메시지에 넣지 않는다.
+ *   카카오 공통 오류는 HTTP 상태만으로 구분되지 않아(한도 초과 -10이 HTTP 400) 본문 code를 먼저 본다(kakaoErrorCode).
  */
 import type { TravelErrorCode } from "../types";
 import type { Semaphore } from "./limits";
@@ -45,12 +46,15 @@ export class SkippedCallError extends Error {
   }
 }
 
+/** kakao: 카카오모빌리티(자동차), kakaomap: 카카오맵 REST(대중교통), google: Google Routes */
+export type Provider = "kakao" | "kakaomap" | "google";
+
 export const LIMIT_MESSAGE = "이동시간 조회 사용량 한도에 도달했어요. 잠시 후 다시 시도해 주세요.";
 
 /** 동시 실행 자리를 얻고, 예산을 쓰고, 요청을 보낸 뒤 JSON을 돌려준다. HTTP 오류는 TravelServiceError */
 export async function requestJson(
   ctx: UpstreamContext,
-  provider: "kakao" | "google",
+  provider: Provider,
   units: number,
   url: string,
   init: RequestInit,
@@ -68,7 +72,7 @@ export async function requestJson(
 
 async function send(
   ctx: UpstreamContext,
-  provider: "kakao" | "google",
+  provider: Provider,
   units: number,
   url: string,
   init: RequestInit,
@@ -90,6 +94,10 @@ async function send(
   }
   const body: unknown = await response.json().catch(() => null);
   if (response.ok) return body;
+  if (provider === "kakaomap") {
+    const mapped = kakaoMapError(body);
+    if (mapped) throw mapped;
+  }
   // Google은 잘못된 키를 HTTP 400(reason API_KEY_INVALID)으로 돌려준다. 키 설정 문제이므로 403과 같이 안내한다.
   if (errorReason(body) === "API_KEY_INVALID") {
     throw new TravelServiceError("NOT_CONFIGURED", `${label(provider)} 키가 올바르지 않아요. 서버 환경 변수의 키 값을 확인해 주세요.`);
@@ -112,7 +120,39 @@ export function errorReason(body: unknown): string | null {
   return typeof reason === "string" ? reason : null;
 }
 
-const label = (provider: "kakao" | "google") => (provider === "kakao" ? "카카오모빌리티" : "Google Routes");
+const LABEL: Record<Provider, string> = { kakao: "카카오모빌리티", kakaomap: "카카오맵", google: "Google Routes" };
+const label = (provider: Provider) => LABEL[provider];
+
+/** 카카오 공통 오류 본문의 code (예: -3, -10, -401). 없으면 null */
+export function kakaoErrorCode(body: unknown): number | null {
+  const code = (body as { code?: unknown } | null)?.code;
+  return typeof code === "number" && Number.isInteger(code) ? code : null;
+}
+
+/**
+ * 카카오 공통 오류 코드(https://developers.kakao.com/docs/ko/rest-api/error-code) 중 따로 알리는 것.
+ * - 한도: -10 허용 요청 횟수 초과(HTTP 400), -11 유료 API 한도 금액 초과(HTTP 400) → RATE_LIMITED
+ * - 키·권한: -401 잘못된 앱 키(401), -3 기능 미활성·호출 미허용(403), -4·-12 제재, -5 권한 없음, -6 허용하지 않는 동작,
+ *   -13 장기 미이용 앱, -903 등록되지 않은 개발자 앱 키 → NOT_CONFIGURED
+ * - 그 밖(-1 내부 오류, -7·-9798 점검 등)은 null을 돌려 HTTP 상태로 판단한다(PROVIDER_ERROR).
+ */
+const KAKAO_LIMIT_CODES = new Set([-10, -11]);
+const KAKAO_DENIED_CODES = new Set([-401, -3, -4, -5, -6, -12, -13, -903]);
+
+function kakaoMapError(body: unknown): TravelServiceError | null {
+  const code = kakaoErrorCode(body);
+  if (code === null) return null;
+  if (KAKAO_LIMIT_CODES.has(code)) {
+    return new TravelServiceError("RATE_LIMITED", `카카오맵 대중교통 호출 한도를 넘었어요(code ${code}). 잠시 후 다시 시도해 주세요.`);
+  }
+  if (KAKAO_DENIED_CODES.has(code)) {
+    return new TravelServiceError(
+      "NOT_CONFIGURED",
+      `카카오맵 키로 대중교통 경로를 조회할 수 없어요(code ${code}). 카카오 디벨로퍼스에서 카카오맵 사용 설정과 키 값을 확인해 주세요.`,
+    );
+  }
+  return null;
+}
 
 /** 초 → 분(올림). 0초면 0분 */
 export const secondsToMinutes = (seconds: number) => Math.ceil(seconds / 60);

@@ -1,6 +1,6 @@
 /**
  * 이동시간 시험용 도구 (npm test 전용, 화면에서 쓰지 않는다). 외부 API를 부르지 않는다.
- * - fakeUpstream: 카카오모빌리티·Google Routes 응답을 흉내 내는 fetch. 엔드포인트별 호출 수·과금 단위를 센다.
+ * - fakeUpstream: 카카오모빌리티·카카오맵 대중교통·Google Routes 응답을 흉내 내는 fetch. 엔드포인트별 호출 수·과금 단위를 센다.
  * - providerThroughHandler: 브라우저 제공자 → 서버 처리기 → 가짜 외부 API까지 실제 경로 그대로 잇는다.
  * - makeDraft: 좌표 목록으로 TripDraft를 만든다.
  */
@@ -23,10 +23,17 @@ export interface UpstreamLog {
 export interface FakeUpstreamOptions {
   /** 응답 지연(ms) */
   latencyMs?: number;
-  /** 대중교통이 나오지 않는 좌표인지 (예: 일본) */
+  /** 대중교통이 나오지 않는 출발 좌표인지 (예: 일본). 카카오맵 대중교통은 NO_RESULTS로 답한다 */
   noTransit?: (p: LatLng) => boolean;
   /** 이 엔드포인트는 HTTP 상태로 실패 */
   failWith?: Partial<Record<string, number>>;
+  /** 이 엔드포인트는 HTTP 상태와 본문으로 실패 (카카오 공통 오류 { code, msg } 재현) */
+  failWithBody?: Partial<Record<string, { status: number; body: unknown }>>;
+  /**
+   * 카카오맵 대중교통 응답을 구간별로 정한다. 없으면 거리 기반 기본 응답(3km 초과 지하철, 이하 버스).
+   * 반환값이 status 문자열이면 경로 없이 그 status만 돌려준다.
+   */
+  kakaoTransit?: (from: LatLng, to: LatLng) => KakaoTransitFake | string | null;
   /** 경로가 없는 구간인지 */
   noRoute?: (from: LatLng, to: LatLng) => boolean;
   /** Route Matrix 요소별 오류 status(google.rpc.Status). null이면 정상 */
@@ -34,6 +41,15 @@ export interface FakeUpstreamOptions {
   /** Route Matrix 응답에서 이 목적지 번호의 요소를 뺀다 */
   matrixDropDestination?: number;
 }
+
+/** 카카오맵 대중교통 가짜 경로 하나. steps는 [종류, 초] 목록 */
+export interface KakaoTransitFake {
+  type: "BUS" | "SUBWAY" | "BUS_AND_SUBWAY";
+  totalTime: number;
+  steps?: ["BUS" | "SUBWAY" | "WALKING", number][];
+}
+
+export const KAKAO_TRANSIT_PATH = "/v2/routing/publictraffic";
 
 /** 가짜 소요 분 (거리 기반, 결정적) */
 export const fakeMinutes = {
@@ -64,7 +80,32 @@ export function fakeUpstream(options: FakeUpstreamOptions = {}): { fetch: typeof
       if (options.latencyMs) await new Promise((r) => setTimeout(r, options.latencyMs));
       const fail = options.failWith?.[endpoint];
       if (fail) return json({ error: { code: fail, message: "fake failure" } }, fail);
+      const failBody = options.failWithBody?.[endpoint];
+      if (failBody) return json(failBody.body, failBody.status);
       const noRoute = options.noRoute ?? (() => false);
+
+      if (endpoint === KAKAO_TRANSIT_PATH) {
+        log.units += 1;
+        const q = url.searchParams;
+        const from = { lat: Number(q.get("start_y")), lng: Number(q.get("start_x")) };
+        const to = { lat: Number(q.get("end_y")), lng: Number(q.get("end_x")) };
+        if (noRoute(from, to) || options.noTransit?.(from)) return json({ status: "NO_RESULTS", properties: { total: 0 } });
+        const km = distanceKm(from, to);
+        const custom = options.kakaoTransit?.(from, to);
+        if (typeof custom === "string") return json({ status: custom });
+        const route: KakaoTransitFake = custom ?? {
+          type: km > 3 ? "SUBWAY" : "BUS",
+          totalTime: fakeMinutes.transit(km) * 60,
+          steps: [["WALKING", 300], [km > 3 ? "SUBWAY" : "BUS", fakeMinutes.transit(km) * 40]],
+        };
+        const toRoute = (r: KakaoTransitFake) => ({
+          properties: { type: r.type, totalTime: r.totalTime, totalDistance: Math.round(km * 1300), transfers: 0, fare: { value: 1550 } },
+          steps: (r.steps ?? []).map(([type, time]) => ({ properties: { type, time, distance: 0 }, path: { points: [] } })),
+        });
+        // 실제 응답처럼 더 느린 다른 경로도 함께 준다(가장 빠른 경로를 골라야 한다)
+        const slower: KakaoTransitFake = { type: "BUS", totalTime: route.totalTime + 600, steps: [["BUS", route.totalTime]] };
+        return json({ status: "OK", properties: { total: 2 }, routes: [toRoute(slower), toRoute(route)] });
+      }
 
       if (endpoint === "/v1/directions" || endpoint === "/v1/future/directions") {
         log.units += 1;

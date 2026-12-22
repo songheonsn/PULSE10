@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import type { DaySchedule } from "@/lib/trip";
 import { TRAVEL_MODE_LABEL } from "@/lib/trip";
+import { DOMESTIC_TRANSIT_NOTICE, hasDomesticTransitLeg } from "@/lib/routing/transit-notice";
 
 interface DayTimelineProps {
   day: DaySchedule;
@@ -58,6 +59,7 @@ export function DayTimeline({ day, showRecalculated = false, emptyAction }: DayT
         ))}
       </ol>
       <p className="day-total">총 이동 {day.total_travel_minutes}분</p>
+      {hasDomesticTransitLeg(day) && <p className="day-note">{DOMESTIC_TRANSIT_NOTICE}</p>}
     </>
   );
 }

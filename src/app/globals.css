@@ -170,6 +170,15 @@ section h2 {
   text-align: right;
 }
 
+/* 국내 버스·지하철 이동시간이 조회 시점 기준이라는 안내 (caption) */
+.day-note {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  text-align: right;
+}
+
 .place-list li {
   display: flex;
   align-items: center;
