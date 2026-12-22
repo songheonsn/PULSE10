@@ -12,7 +12,7 @@ import { useRef, useState } from "react";
 import { RegionTripMap } from "@/components/trip/RegionTripMap";
 import type { MapMarker } from "@/lib/map";
 import type { LatLng } from "@/types";
-import { isBackdropClick, openMapDialog } from "./place-map-dialog";
+import { isBackdropClick, openMapDialog, returnFocusToOpener } from "./place-map-dialog";
 
 interface PlaceMapProps {
   markers: MapMarker[];
@@ -25,6 +25,7 @@ const EMPTY_MESSAGE = "장소를 담으면 지도에 번호로 표시됩니다."
 
 export function PlaceMap({ markers, center }: PlaceMapProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const openButtonRef = useRef<HTMLButtonElement>(null);
   /** 대화상자를 한 번이라도 열었는지. 연 뒤에야 큰 지도를 만든다. */
   const [dialogMapCreated, setDialogMapCreated] = useState(false);
 
@@ -33,6 +34,7 @@ export function PlaceMap({ markers, center }: PlaceMapProps) {
       <div className="place-map-header">
         <h2 id="place-map-title">지도</h2>
         <button
+          ref={openButtonRef}
           type="button"
           className="text-button"
           onClick={() => openMapDialog(dialogRef.current, () => setDialogMapCreated(true))}
@@ -47,6 +49,8 @@ export function PlaceMap({ markers, center }: PlaceMapProps) {
         ref={dialogRef}
         className="map-dialog"
         aria-labelledby="map-dialog-title"
+        // 닫기 버튼·Esc·배경 누르기 모두 close 이벤트로 모인다.
+        onClose={() => returnFocusToOpener(openButtonRef.current)}
         onClick={(e) => {
           if (isBackdropClick(e.target, e.currentTarget)) e.currentTarget.close();
         }}

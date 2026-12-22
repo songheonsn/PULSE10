@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { isBackdropClick, openMapDialog, type MapDialogElement } from "./place-map-dialog";
+import { isBackdropClick, openMapDialog, returnFocusToOpener, type MapDialogElement } from "./place-map-dialog";
 
 /** showModal·close 호출 순서와 열린 상태를 기록하는 모의 dialog */
 function fakeDialog(log: string[], { refuseOpen = false } = {}): MapDialogElement {
@@ -62,5 +62,12 @@ describe("S2 지도 크게 보기 대화상자 (F-03)", () => {
     assert.equal(isBackdropClick(dialog, dialog), true);
     assert.equal(isBackdropClick(inside, dialog), false);
     assert.equal(isBackdropClick(null, dialog), false);
+  });
+
+  test("닫히면 '크게 보기' 버튼으로 초점을 돌려주고 화면은 움직이지 않는다 (Safari 포함)", () => {
+    const calls: (FocusOptions | undefined)[] = [];
+    returnFocusToOpener({ focus: (options) => calls.push(options) });
+    assert.deepEqual(calls, [{ preventScroll: true }]);
+    assert.doesNotThrow(() => returnFocusToOpener(null));
   });
 });

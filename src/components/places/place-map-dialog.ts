@@ -8,6 +8,8 @@
  * - 닫아도 큰 지도는 지우지 않고 다시 열 때 쓴다. 카카오·Google 지도 SDK에는 지도를 해제하는 함수가 없어
  *   열 때마다 새로 만들면 지도가 계속 쌓인다. 다시 열면 지도가 크기 변화를 감지해 범위와 이름표를 다시 맞춘다
  *   (KakaoTripMap, google-trip-map-view.ts).
+ * - 닫히면(닫기 버튼·Esc·배경) '크게 보기' 버튼으로 초점을 돌려준다. Safari는 마우스로 누른 버튼에 초점을 주지 않아
+ *   브라우저가 스스로 돌려줄 곳이 없고, 그러면 초점이 문서 처음으로 가서 키보드·화면 읽기 사용자가 위치를 잃는다.
  */
 
 /** HTMLDialogElement에서 쓰는 부분 */
@@ -30,4 +32,14 @@ export function openMapDialog(dialog: MapDialogElement | null, onOpened: () => v
  */
 export function isBackdropClick(target: EventTarget | null, dialog: EventTarget): boolean {
   return target === dialog;
+}
+
+/** 초점을 받을 수 있는 요소에서 쓰는 부분 */
+export interface Focusable {
+  focus(options?: FocusOptions): void;
+}
+
+/** 대화상자가 닫힌 뒤 연 버튼으로 초점을 돌려준다. 화면은 움직이지 않는다. */
+export function returnFocusToOpener(opener: Focusable | null): void {
+  opener?.focus({ preventScroll: true });
 }
