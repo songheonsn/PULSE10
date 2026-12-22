@@ -14,7 +14,7 @@
  * - 여행지를 바꿔 담은 장소가 비워지면 먼저 확인 창으로 설명한다. 취소하면 초안을 바꾸지 않는다.
  */
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useDebouncedSearch } from "@/components/places/use-debounced-search";
 import { createCitySearchSession, resolveCity, searchCities, type CitySearchItem } from "@/lib/cities";
 import { createLatestRequest } from "@/lib/latest-request";
@@ -70,6 +70,11 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
   /** 여행지를 바꿔 담은 장소를 비우기 전 확인 창에 보여 줄 변경 */
   const [pendingCityChange, setPendingCityChange] = useState<PendingCityChange | null>(null);
   const confirmRef = useRef<HTMLDialogElement>(null);
+  // 확인 창은 내용을 그린 뒤에 연다(빈 창이 잠깐 보이거나, 열리는 순간 제목·본문을 읽지 못하는 일이 없게).
+  useEffect(() => {
+    const dialog = confirmRef.current;
+    if (pendingCityChange && dialog && !dialog.open) dialog.showModal();
+  }, [pendingCityChange]);
 
   const partySize = partyText.trim() === "" ? Number.NaN : Number(partyText);
   const input: TripInput = { city, start_date: startDate, end_date: endDate, party_size: partySize };
@@ -134,7 +139,6 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
     if (change.kind === "new-trip" && change.clearedPlaces > 0) {
       // 담은 장소를 비우기 전에 설명한다. 취소하면 초안을 그대로 둔다.
       setPendingCityChange(change);
-      confirmRef.current?.showModal();
       return;
     }
     moveOn(change.draft);
@@ -168,6 +172,7 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
     baseDraft.itinerary_items.length > 0 &&
     isValid &&
     (startDate !== baseDraft.trip.start_date || endDate !== baseDraft.trip.end_date);
+  const hasListedPlaces = baseDraft !== null && baseDraft.trip_places.length > 0;
 
   return (
     <form className="setup-form" onSubmit={handleSubmit} noValidate>
@@ -327,39 +332,42 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
           {storageError}
         </p>
       )}
-      {baseDraft && (
-        <p className="field-hint">
-          {routeWillClear
-            ? "기간이 바뀌어 만든 동선은 비워져요. 담은 장소와 핀은 그대로라 장소 정하기에서 동선을 다시 만들면 돼요."
-            : "여행지가 같으면 담은 장소와 핀은 그대로 두어요."}
-        </p>
-      )}
+      {/* 다시 입력에서만: 담은 장소가 있을 때 무엇이 남고 무엇이 비워지는지 미리 알린다. */}
+      <div aria-live="polite">
+        {hasListedPlaces && (
+          <p className="field-hint">
+            {routeWillClear
+              ? "기간이 바뀌어 만든 동선은 비워져요. 담은 장소와 핀은 그대로라 장소 정하기에서 동선을 다시 만들면 돼요."
+              : "여행지가 같으면 담은 장소와 핀은 그대로 두어요."}
+          </p>
+        )}
+      </div>
       <button type="submit" className="primary-button" disabled={!isValid || submitting}>
         다음: 장소 정하기
       </button>
 
+      {/* 여행지를 바꿔 담은 장소를 비우기 전 확인 창. 버튼은 모두 type="button"이라 폼을 제출하지 않는다. */}
       <dialog
         ref={confirmRef}
-        className="map-dialog"
+        className="confirm-dialog"
         aria-labelledby={`${ids}-confirm-title`}
         aria-describedby={`${ids}-confirm-body`}
         onClose={() => setPendingCityChange(null)}
       >
         {pendingCityChange && baseDraft && (
-          <div className="map-dialog-body confirm-dialog">
+          <div className="confirm-dialog-body">
             <h2 id={`${ids}-confirm-title`}>여행지를 바꿀까요?</h2>
             <p id={`${ids}-confirm-body`}>
-              {baseDraft.trip.city_name}에 담은{" "}
-              {pendingCityChange.clearedPins > 0
-                ? `장소 ${pendingCityChange.clearedPlaces}곳과 핀 ${pendingCityChange.clearedPins}개가`
-                : `장소 ${pendingCityChange.clearedPlaces}곳이`}{" "}
-              비워지고 {pendingCityChange.draft.trip.city_name} 새 여행으로 시작해요. 내 일정에 저장한 일정은 그대로예요.
+              {baseDraft.trip.city_name}에 담은 장소 {pendingCityChange.clearedPlaces}곳
+              {pendingCityChange.clearedPins > 0 && `(핀 ${pendingCityChange.clearedPins}곳 포함)`}이 비워지고{" "}
+              {pendingCityChange.draft.trip.city_name} 새 여행으로 시작해요.
+              {baseDraft.trip.saved_at && " 내 일정에 저장한 일정은 그대로예요."}
             </p>
             <div className="confirm-actions">
-              <button type="button" className="remove-button" onClick={closeConfirm} autoFocus>
+              <button type="button" className="outline-button" onClick={closeConfirm} autoFocus>
                 취소
               </button>
-              <button type="button" className="secondary-button" onClick={confirmCityChange}>
+              <button type="button" className="destructive-button" onClick={confirmCityChange}>
                 여행지 바꾸기
               </button>
             </div>

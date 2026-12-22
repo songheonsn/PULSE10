@@ -125,7 +125,10 @@ export function createTripDraft(input: TripInput, options: CreateTripDraftOption
 const SAME_CITY_TOLERANCE_DEG = 0.05;
 
 /** 지금 초안의 여행지와 새로 고른 여행지가 같은 곳인지. 이름이 같고 중심 좌표가 가까우면 같다. */
-export function isSameCity(trip: Pick<TripDraft["trip"], "city_name" | "city_lat" | "city_lng">, city: TripInput["city"]): boolean {
+export function isSameCity(
+  trip: Pick<TripDraft["trip"], "city_name" | "city_lat" | "city_lng">,
+  city: TripInput["city"],
+): boolean {
   if (!city) return false;
   return (
     city.name.trim() === trip.city_name.trim() &&

@@ -46,7 +46,9 @@ function busanWithPlaces(): TripDraft {
     { userId: USER, now: new Date("2026-12-10T08:00:00Z") },
   );
   assert.ok(created.ok);
-  let draft = addPlace(created.draft, place("p-1", "해운대해수욕장", 0.0, 0.08), { now: new Date("2026-12-10T08:01:00Z") });
+  let draft = addPlace(created.draft, place("p-1", "해운대해수욕장", 0.0, 0.08), {
+    now: new Date("2026-12-10T08:01:00Z"),
+  });
   draft = addPlace(draft, place("p-2", "감천문화마을", -0.08, -0.06), { now: new Date("2026-12-10T08:02:00Z") });
   return setPlacePinned(draft, draft.trip_places[1].id, true);
 }
@@ -58,16 +60,28 @@ async function busanGenerated(): Promise<TripDraft> {
     now: new Date("2026-12-10T09:00:00Z"),
   });
   assert.ok(result.ok, "테스트 준비: 동선 생성 성공");
-  return { ...result.draft, trip: { ...result.draft.trip, place_count_status: "too_few", place_count_message: "더 담아도 돼요." } };
+  return {
+    ...result.draft,
+    trip: { ...result.draft.trip, place_count_status: "too_few", place_count_message: "더 담아도 돼요." },
+  };
 }
 
-const withInput = (draft: TripDraft, patch: Partial<TripInput>): TripInput => ({ ...tripInputFromDraft(draft), ...patch });
+const withInput = (draft: TripDraft, patch: Partial<TripInput>): TripInput => ({
+  ...tripInputFromDraft(draft),
+  ...patch,
+});
 
 /** 담은 목록·순서·핀만 뽑는다 */
 const listed = (draft: TripDraft) =>
   [...draft.trip_places]
     .sort((a, b) => a.list_no - b.list_no)
-    .map((tp) => ({ id: tp.id, place_id: tp.place_id, list_no: tp.list_no, is_pinned: tp.is_pinned, added_at: tp.added_at }));
+    .map((tp) => ({
+      id: tp.id,
+      place_id: tp.place_id,
+      list_no: tp.list_no,
+      is_pinned: tp.is_pinned,
+      added_at: tp.added_at,
+    }));
 
 describe("다시 입력할 때 채울 값", () => {
   test("지금 초안의 여행지·기간·인원을 그대로 채운다", () => {
