@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { getMapProvider } from "./map-provider";
-import { getDayMarkers } from "./map";
-import { groupByDay } from "./trip";
+import { getDayMarkers, getListedMarkers } from "./map";
+import { getListedPlaces, groupByDay } from "./trip";
 import { busanSample } from "./sample";
 import type { TripDraft } from "@/types";
 
@@ -82,5 +82,18 @@ describe("날짜별 지도 마커와 연결선 순서", () => {
     const day2 = groupByDay(draft).find((d) => d.day_no === 2)!;
     assert.equal(getDayMarkers(day2)[0].id, moved.trip_place_id);
     assert.equal(getDayMarkers(day2)[0].label, 1);
+  });
+});
+
+describe("S4 담은 장소 지도 (해외)", () => {
+  it("마커 번호와 순서가 담은 목록의 list_no와 같다", () => {
+    const draft = overseasDraft();
+    const markers = getListedMarkers(draft);
+    const listed = getListedPlaces(draft);
+    assert.deepEqual(
+      markers.map((m) => ({ id: m.id, label: m.label })),
+      listed.map(({ tripPlace }) => ({ id: tripPlace.id, label: tripPlace.list_no })),
+    );
+    assert.equal(getMapProvider({ lat: draft.trip.city_lat, lng: draft.trip.city_lng }), "google");
   });
 });

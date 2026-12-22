@@ -1,5 +1,5 @@
 /**
- * Google 지도 JavaScript API 불러오기 (해외 여행지의 S3 F-08 일정 지도, S6 F-15 수정 결과 지도).
+ * Google 지도 JavaScript API 불러오기 (해외 여행지의 S3 F-08 일정 지도, S4 F-11 담은 장소 지도, S6 F-15 수정 결과 지도).
  *
  * 키는 NEXT_PUBLIC_GOOGLE_MAPS_API_KEY(.env.example 참고)로만 받는다. 키를 코드나 저장소에 넣지 않는다.
  * 이 키는 브라우저 번들에 들어가므로 Google Cloud Console의 HTTP 리퍼러 제한으로 보호하고,

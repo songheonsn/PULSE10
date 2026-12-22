@@ -11,8 +11,8 @@
  * 성공하면 결과를 초안 저장소(@/lib/draft-store)에 쓰고 S6 수정 결과 확인(/trip/result?from=rebuild)으로 간다.
  * S6의 '다시 수정'은 이 화면으로 돌아오고, 저장소의 결과에서 이어서 편집한다.
  * 다시 짜지 않은 변경은 저장하지 않으므로, S3로 돌아가기 전에 안내하고 확인을 받는다.
- * 담은 장소 지도(F-11)는 S3·S6과 같은 카카오 지도(KakaoTripMap)에 목록과 같은 list_no 번호 마커로 그리고,
- * '새로 추가'는 점선 마커로 구분한다. 키가 없거나 해외 여행지면 좌표 배치도(TripMap)로 그린다.
+ * 담은 장소 지도(F-11)는 S3·S6과 같은 RegionTripMap(국내 카카오 지도·해외 Google 지도)에 목록과 같은 list_no 번호 마커로 그리고,
+ * '새로 추가'는 점선 마커로 구분한다. 키가 없거나 지도를 불러오지 못하면 좌표 배치도(TripMap)로 그린다.
  * 핀을 바꾸면(F-10) 지도 마커 색도 함께 바뀐다(getListedMarkers가 is_pinned를 읽음).
  */
 "use client";
@@ -34,7 +34,7 @@ import {
 import { getListedPlaces, isNewlyAdded } from "@/lib/trip";
 import { getListedMarkers } from "@/lib/map";
 import { PlaceSearch } from "@/components/places/PlaceSearch";
-import { KakaoTripMap } from "./KakaoTripMap";
+import { RegionTripMap } from "./RegionTripMap";
 
 /**
  * 두 초안의 담은 장소가 같은지. 같은 장소들이 같은 핀 상태로 담겨 있으면 같다고 본다.
@@ -172,7 +172,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
         </p>
         {listed.length > 0 && (
           <>
-            <KakaoTripMap
+            <RegionTripMap
               markers={markers}
               center={{ lat: trip.city_lat, lng: trip.city_lng }}
               label="담은 장소 지도"

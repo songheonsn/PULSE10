@@ -1,8 +1,9 @@
 /**
- * Google 지도 위의 번호 마커 지도 (해외 여행지의 S3 F-08 일정 지도, S6 F-15 수정 결과 지도).
+ * Google 지도 위의 번호 마커 지도 (해외 여행지의 S3 F-08 일정 지도, S4 F-11 담은 장소 지도, S6 F-15 수정 결과 지도).
  *
  * KakaoTripMap·TripMap과 같은 props를 받아 같은 규칙으로 그린다(docs/design.md "지도 핀·마커").
- * - 마커 번호는 넘겨받은 label(S3·S6은 seq). 핀은 --pin, 일반 마커는 --accent로 채운다.
+ * - 마커 번호는 넘겨받은 label(S3·S6은 seq, S4는 list_no). 핀은 --pin, 일반 마커는 --accent로 채운다.
+ * - dashed(S4 '새로 추가')면 번호 원 바깥에 점선을 그린다.
  * - showRoute면 마커를 넘겨받은 순서(seq 순)대로 --accent 선으로 잇는다.
  * - 마커가 모두 보이도록 범위를 맞추고, 마커가 없으면 center(trips.city_lat·city_lng)에서 시작한다.
  * - 날짜 탭을 바꾸면 지도는 그대로 두고 마커·연결선만 다시 그린다.
