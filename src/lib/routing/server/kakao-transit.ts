@@ -4,6 +4,7 @@
  *
  * - GET https://dapi.kakao.com/v2/routing/publictraffic?start_x&start_y&end_x&end_y (x=경도, y=위도, WGS84)
  * - 키: 기존 KAKAO_REST_API_KEY (Authorization: KakaoAK). 일 1,000건 무료, 넘으면 10원/건.
+ *   서버도 하루 상한(TRAVEL_TIME_KAKAO_TRANSIT_DAILY, 기본 1000)을 따로 센다.
  * - 출발 시각 인자가 없다. 결과는 조회한 시점의 대중교통 기준이며 여행 당일 시간표·배차를 반영하지 않는다.
  *   그래서 반영 방식(basis)은 current_traffic으로 기록하고, 화면은 국내 버스·지하철 구간에 그 사실을 안내한다.
  * - 응답 status: OK(routes 있음) / NO_RESULTS / STARTNODES_NULL / ENDNODES_NULL / EQUAL_POINTS / INVALID_REQUEST.
@@ -78,8 +79,13 @@ export async function kakaoTransitLeg(
     end_x: String(to.lng),
     end_y: String(to.lat),
   });
-  const body = (await requestJson(ctx, "kakaomap", 1, `${KAKAO_TRANSIT_URL}?${params}`, {
-    headers: { Authorization: `KakaoAK ${key}` },
-  })) as KakaoTransitBody | null;
+  const body = (await requestJson(
+    ctx,
+    "kakaomap",
+    1,
+    `${KAKAO_TRANSIT_URL}?${params}`,
+    { headers: { Authorization: `KakaoAK ${key}` } },
+    "kakao_transit",
+  )) as KakaoTransitBody | null;
   return readKakaoTransit(body);
 }

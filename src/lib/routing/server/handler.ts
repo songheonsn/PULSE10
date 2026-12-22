@@ -16,7 +16,7 @@ import {
   type TravelModeRequest,
 } from "../types";
 import { readTravelConfig, type TravelConfig } from "./config";
-import { clientIp, DailyBudget, isCrossSiteRequest, readBodyLimited, Semaphore, WindowLimiter } from "./limits";
+import { ApiDailyQuota, clientIp, DailyBudget, isCrossSiteRequest, readBodyLimited, Semaphore, WindowLimiter, type QuotaApi } from "./limits";
 import { resolveLegs } from "./resolver";
 import { LIMIT_MESSAGE, TravelServiceError } from "./upstream";
 
@@ -32,6 +32,14 @@ const STATUS: Record<TravelErrorCode, number> = {
 const NO_STORE = { "Cache-Control": "no-store" };
 /** 본문 크기 상한(바이트). 좌표 25개·구간 160개면 10KB 안쪽이다. */
 const MAX_BODY_BYTES = 32_000;
+
+const QUOTA_MESSAGE: Record<QuotaApi, string> = {
+  kakao_transit: "오늘 쓸 수 있는 대중교통 이동시간 조회 횟수를 모두 썼어요. 내일 다시 시도해 주세요.",
+  kakao_walk: "오늘 쓸 수 있는 도보 이동시간 조회 횟수를 모두 썼어요. 내일 다시 시도해 주세요.",
+};
+
+const quotaLimit = (limits: TravelConfig["limits"], quota: QuotaApi) =>
+  quota === "kakao_transit" ? limits.kakaoTransitDaily : limits.kakaoWalkDaily;
 
 export function failure(code: TravelErrorCode, message: string, headers: Record<string, string> = {}): Response {
   const body: TravelLegsFailure = { ok: false, code, message };
@@ -86,6 +94,8 @@ export interface TravelHandlerDeps {
   now?: () => number;
   minuteLimiter: WindowLimiter;
   budget: DailyBudget;
+  /** 카카오맵 API별 하루 상한 */
+  apiQuota: ApiDailyQuota;
   semaphore: Semaphore;
   timeoutMs?: number;
 }
@@ -95,6 +105,7 @@ export function createTravelHandlerState(now: () => number = Date.now) {
   return {
     minuteLimiter: new WindowLimiter(60_000, now),
     budget: new DailyBudget(now),
+    apiQuota: new ApiDailyQuota(now),
     semaphore: new Semaphore(() => readTravelConfig().limits.concurrency),
   };
 }
@@ -157,10 +168,12 @@ export async function handleTravelLegs(request: Request, deps: TravelHandlerDeps
         countRequest: () => {
           usage.upstream_requests += 1;
         },
-        charge: (units) => {
-          if (!deps.budget.take(ip, units, limits.clientDailyUnits, limits.dailyUnits)) return false;
+        charge: (units, quota) => {
+          if (quota && !deps.apiQuota.canTake(quota, units, quotaLimit(limits, quota))) return QUOTA_MESSAGE[quota];
+          if (!deps.budget.take(ip, units, limits.clientDailyUnits, limits.dailyUnits)) return LIMIT_MESSAGE;
+          if (quota) deps.apiQuota.take(quota, units);
           usage.billable_units += units;
-          return true;
+          return null;
         },
       },
     });

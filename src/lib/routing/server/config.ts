@@ -29,6 +29,12 @@ export interface TravelLimits {
   trustedProxyHops: number;
   /** 외부 API 동시 요청 수(서버 인스턴스 전체) */
   concurrency: number;
+  /**
+   * 카카오맵 API별 하루 호출 상한(서버 인스턴스 전체, KST 날짜). 카카오 무료 쿼터(대중교통·도보 각 일 1,000건)에 맞춘 기본값이다.
+   * 넘으면 카카오를 부르지 않고 RATE_LIMITED. 유료 쿼터를 켜면 사용 한도 금액에 맞춰 올린다. 0이면 그 API를 부르지 않는다.
+   */
+  kakaoTransitDaily: number;
+  kakaoWalkDaily: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -56,6 +62,8 @@ export function readTravelConfig(env: Env = process.env): TravelConfig {
       dailyUnits: readInt(env, "TRAVEL_TIME_DAILY_UNITS", 5000, 0),
       trustedProxyHops: readInt(env, "TRAVEL_TIME_TRUSTED_PROXY_HOPS", 0, 0, 10),
       concurrency: readInt(env, "TRAVEL_TIME_CONCURRENCY", 8, 1, 50),
+      kakaoTransitDaily: readInt(env, "TRAVEL_TIME_KAKAO_TRANSIT_DAILY", 1000, 0),
+      kakaoWalkDaily: readInt(env, "TRAVEL_TIME_KAKAO_WALK_DAILY", 1000, 0),
     },
   };
 }

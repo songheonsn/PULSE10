@@ -180,6 +180,7 @@ describe("실패 시 보존", () => {
     ],
     ["API 키 누락", { config: testConfig({ kakaoKey: null }) }, /KAKAO_REST_API_KEY/],
     ["사용량 한도", { config: testConfig({}, { TRAVEL_TIME_DAILY_UNITS: "2" }) }, /사용량 한도/],
+    ["대중교통 하루 상한", { config: testConfig({}, { TRAVEL_TIME_KAKAO_TRANSIT_DAILY: "3" }) }, /대중교통 이동시간 조회 횟수를 모두 썼어요/],
   ] as const) {
     test(`${name}: ROUTING_UNAVAILABLE, 입력 초안은 그대로`, async () => {
       const { deps } = service(options as never);

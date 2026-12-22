@@ -522,6 +522,85 @@ describe("국내 도보 (카카오맵)", () => {
   });
 });
 
+describe("카카오맵 API별 하루 상한", () => {
+  const north = (km: number) => ({ lat: BUSAN.lat + km / 111.195, lng: BUSAN.lng });
+  const req = (to: { lat: number; lng: number }): TravelLegsRequest => ({
+    points: [BUSAN, to],
+    pairs: [[0, 1]],
+    departure: "2026-12-21T11:00",
+    quality: "plan",
+  });
+
+  test("도보 상한에 닿으면 카카오를 부르지 않고 429, 예산도 쓰지 않는다. 대중교통 상한은 따로 센다", async () => {
+    const config = testConfig({}, { TRAVEL_TIME_KAKAO_WALK_DAILY: "2" });
+    const state = createTravelHandlerState(() => NOW);
+    assert.equal((await call(req(north(0.3)), { config, state })).status, 200);
+    assert.equal((await call(req(north(0.4)), { config, state })).status, 200);
+    const over = await call(req(north(0.5)), { config, state });
+    assert.equal(over.status, 429);
+    assert.equal(!over.body.ok && over.body.code, "RATE_LIMITED");
+    assert.match(!over.body.ok ? over.body.message : "", /도보 이동시간 조회 횟수를 모두 썼어요/);
+    assert.equal(over.upstream.log.calls.length, 0);
+    assert.equal(state.apiQuota.used("kakao_walk"), 2);
+    const before = state.budget.remaining(null, Infinity, config.limits.dailyUnits);
+    await call(req(north(0.5)), { config, state });
+    assert.equal(state.budget.remaining(null, Infinity, config.limits.dailyUnits), before, "거절된 호출은 전체 예산을 쓰지 않는다");
+    // 원거리(대중교통부터)는 영향 없음
+    assert.equal((await call(req(north(3)), { config, state })).status, 200);
+    assert.equal(state.apiQuota.used("kakao_transit"), 1);
+  });
+
+  test("대중교통 상한에 닿으면 자동차로 넘어가지 않고 429", async () => {
+    const config = testConfig({}, { TRAVEL_TIME_KAKAO_TRANSIT_DAILY: "1" });
+    const state = createTravelHandlerState(() => NOW);
+    assert.equal((await call(req(north(3)), { config, state })).status, 200);
+    const over = await call(req(north(4)), { config, state });
+    assert.equal(over.status, 429);
+    assert.match(!over.body.ok ? over.body.message : "", /대중교통 이동시간 조회 횟수를 모두 썼어요/);
+    assert.equal(over.upstream.log.calls.length, 0);
+  });
+
+  test("상한 0이면 그 API를 부르지 않는다. 기본값은 대중교통·도보 각 1000", async () => {
+    const { status, upstream } = await call(req(north(0.3)), { config: testConfig({}, { TRAVEL_TIME_KAKAO_WALK_DAILY: "0" }) });
+    assert.equal(status, 429);
+    assert.equal(upstream.log.calls.length, 0);
+    assert.equal(testConfig().limits.kakaoTransitDaily, 1000);
+    assert.equal(testConfig().limits.kakaoWalkDaily, 1000);
+  });
+
+  test("상한은 한국 시간 자정에 다시 채워진다", async () => {
+    const config = testConfig({}, { TRAVEL_TIME_KAKAO_TRANSIT_DAILY: "1" });
+    let t = Date.parse("2026-12-19T14:59:00Z"); // KST 23:59
+    const state = createTravelHandlerState(() => t);
+    assert.equal((await call(req(north(3)), { config, state, now: t })).status, 200);
+    assert.equal((await call(req(north(4)), { config, state, now: t })).status, 429);
+    t = Date.parse("2026-12-19T15:00:00Z"); // KST 다음 날 00:00
+    assert.equal((await call(req(north(4)), { config, state, now: t })).status, 200);
+  });
+});
+
+describe("수단 단위 실행 (근거리·원거리 혼합)", () => {
+  const north = (km: number) => ({ lat: BUSAN.lat + km / 111.195, lng: BUSAN.lng });
+  const points = [BUSAN, north(0.3), north(0.5), north(0.7), north(2), north(3), north(4)];
+  const pairs: [number, number][] = [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6]];
+
+  test("도보 → 대중교통 → 자동차 순서로 단계가 나뉘고, 자동차는 같은 출발지 6곳을 다중 목적지 1건으로 묶는다", async () => {
+    const upstream = fakeUpstream({ kakaoWalk: () => "ROUTE_RESULT_NOT_FOUND", noTransit: () => true });
+    const { body } = await call({ points, pairs, departure: "2026-12-21T11:00", quality: "plan" }, { upstream });
+    assert.ok(body.ok && body.legs.every((l) => l?.travel_mode === "car"));
+    assert.deepEqual(upstream.log.requests, { [KAKAO_WALK_PATH]: 3, [KAKAO_TRANSIT_PATH]: 6, "/v1/destinations/directions": 1 });
+    const order = upstream.log.calls.map((c) => c.endpoint);
+    assert.equal(order.lastIndexOf(KAKAO_WALK_PATH) < order.indexOf(KAKAO_TRANSIT_PATH), true, "도보를 모두 마친 뒤 대중교통");
+  });
+
+  test("도보로 찾은 근거리는 이후 단계에 들어가지 않는다", async () => {
+    const upstream = fakeUpstream({ noTransit: () => true });
+    const { body } = await call({ points, pairs, departure: "2026-12-21T11:00", quality: "plan" }, { upstream });
+    assert.deepEqual(body.ok && body.legs.map((l) => l?.travel_mode), ["walk", "walk", "walk", "car", "car", "car"]);
+    assert.deepEqual(upstream.log.requests, { [KAKAO_WALK_PATH]: 3, [KAKAO_TRANSIT_PATH]: 3, "/v1/destinations/directions": 1 });
+  });
+});
+
 describe("해외 (Google Routes)", () => {
   const parisPoints = [PARIS, near(PARIS, 0.004, 0.003), near(PARIS, 0.04, 0.05)];
 

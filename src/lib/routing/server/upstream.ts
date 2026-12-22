@@ -9,7 +9,7 @@
  *   카카오 공통 오류는 HTTP 상태만으로 구분되지 않아(한도 초과 -10이 HTTP 400) 본문 code를 먼저 본다(kakaoErrorCode).
  */
 import type { TravelErrorCode } from "../types";
-import type { Semaphore } from "./limits";
+import type { QuotaApi, Semaphore } from "./limits";
 
 export class TravelServiceError extends Error {
   readonly code: TravelErrorCode;
@@ -24,8 +24,11 @@ export class TravelServiceError extends Error {
 export interface UpstreamContext {
   fetch: typeof fetch;
   semaphore: Semaphore;
-  /** units만큼 예산을 쓴다. 못 쓰면 false */
-  charge(units: number): boolean;
+  /**
+   * units만큼 예산을 쓴다. quota가 있으면 그 API의 하루 상한도 함께 확인한다.
+   * 쓸 수 있으면 null, 못 쓰면 사용자에게 보여 줄 한도 문구
+   */
+  charge(units: number, quota?: QuotaApi): string | null;
   /** 실제로 보낸 HTTP 요청을 센다 */
   countRequest(): void;
   timeoutMs: number;
@@ -58,11 +61,12 @@ export async function requestJson(
   units: number,
   url: string,
   init: RequestInit,
+  quota?: QuotaApi,
 ): Promise<unknown> {
   if (ctx.signal?.aborted) throw new SkippedCallError();
   return ctx.semaphore.run(async () => {
     try {
-      return await send(ctx, provider, units, url, init);
+      return await send(ctx, provider, units, url, init, quota);
     } catch (error) {
       if (!(error instanceof SkippedCallError)) ctx.onFailure?.(error);
       throw error;
@@ -76,9 +80,11 @@ async function send(
   units: number,
   url: string,
   init: RequestInit,
+  quota?: QuotaApi,
 ): Promise<unknown> {
   if (ctx.signal?.aborted) throw new SkippedCallError();
-  if (!ctx.charge(units)) throw new TravelServiceError("RATE_LIMITED", LIMIT_MESSAGE);
+  const limited = ctx.charge(units, quota);
+  if (limited !== null) throw new TravelServiceError("RATE_LIMITED", limited);
   ctx.countRequest();
   const timeout = AbortSignal.timeout(ctx.timeoutMs);
   let response: Response;

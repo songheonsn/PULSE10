@@ -4,6 +4,7 @@
  *
  * - GET https://dapi.kakao.com/v2/routing/walk?start_x&start_y&end_x&end_y (x=경도, y=위도, WGS84)
  * - 키: 기존 KAKAO_REST_API_KEY (Authorization: KakaoAK). 대중교통과 별도로 일 1,000건 무료, 넘으면 10원/건.
+ *   서버도 하루 상한(TRAVEL_TIME_KAKAO_WALK_DAILY, 기본 1000)을 따로 센다.
  * - 경로 옵션(route_mode)은 기본값(BROAD_FIRST, 넓은 길 우선)을 쓴다. 출발 시각 인자는 없다(도보는 시각과 무관).
  * - 응답 status: OK(route 있음) / SAME_POINT / START_LINK_NOT_FOUND / END_LINK_NOT_FOUND / TOO_MANY_SEARCH_LINK /
  *   TOO_FAR_AWAY / ROUTE_RESULT_NOT_FOUND. OK 외 값은 "도보 경로 없음"(null)이라 다음 수단(대중교통)으로 넘어간다.
@@ -52,8 +53,13 @@ export async function kakaoWalkLeg(ctx: UpstreamContext, key: string, from: LatL
     end_x: String(to.lng),
     end_y: String(to.lat),
   });
-  const body = (await requestJson(ctx, "kakaomap", 1, `${KAKAO_WALK_URL}?${params}`, {
-    headers: { Authorization: `KakaoAK ${key}` },
-  })) as KakaoWalkBody | null;
+  const body = (await requestJson(
+    ctx,
+    "kakaomap",
+    1,
+    `${KAKAO_WALK_URL}?${params}`,
+    { headers: { Authorization: `KakaoAK ${key}` } },
+    "kakao_walk",
+  )) as KakaoWalkBody | null;
   return readKakaoWalk(body);
 }

@@ -162,6 +162,49 @@ export class DailyBudget {
   }
 }
 
+/** API별 하루 상한을 따로 세는 외부 API (카카오맵 REST는 API마다 일 무료 쿼터가 따로 있다) */
+export type QuotaApi = "kakao_transit" | "kakao_walk";
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/**
+ * API별 하루 호출 수. 카카오 쿼터에 맞춰 한국 시간(KST) 날짜로 초기화한다.
+ * 서버 인스턴스 메모리에만 세므로, 인스턴스가 여러 개면 각자 센다.
+ */
+export class ApiDailyQuota {
+  private day = "";
+  private counts = new Map<QuotaApi, number>();
+  private readonly now: () => number;
+
+  constructor(now: () => number = Date.now) {
+    this.now = now;
+  }
+
+  private roll(): void {
+    const day = new Date(this.now() + KST_OFFSET_MS).toISOString().slice(0, 10);
+    if (day !== this.day) {
+      this.day = day;
+      this.counts.clear();
+    }
+  }
+
+  /** limit 안에서 units만큼 더 쓸 수 있는지 */
+  canTake(api: QuotaApi, units: number, limit: number): boolean {
+    this.roll();
+    return (this.counts.get(api) ?? 0) + units <= limit;
+  }
+
+  take(api: QuotaApi, units: number): void {
+    this.roll();
+    this.counts.set(api, (this.counts.get(api) ?? 0) + units);
+  }
+
+  used(api: QuotaApi): number {
+    this.roll();
+    return this.counts.get(api) ?? 0;
+  }
+}
+
 /** 동시 실행 수 제한 */
 export class Semaphore {
   private active = 0;
