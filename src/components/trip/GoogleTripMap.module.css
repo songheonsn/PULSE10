@@ -1,0 +1,81 @@
+/* Google 지도 위 번호 마커 (해외 S3 F-08, S4 F-11, S6 F-15). 카카오 지도(globals.css .kakao-map*)와 같은 모양·크기.
+   공유 globals.css를 건드리지 않도록 이 모듈에 둔다. 색은 globals.css 변수만 쓴다. */
+.map {
+  position: relative;
+  margin: 0 0 14px;
+}
+
+.canvas {
+  width: 100%;
+  aspect-ratio: 360 / 220;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+/* OverlayView 기준점(크기 0)에 원의 가운데를 맞추고 이름은 원 아래에 둔다. */
+.marker {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid var(--surface);
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.pinned {
+  background: var(--pin);
+}
+
+.dashed {
+  outline: 2px dashed var(--text);
+  outline-offset: 2px;
+}
+
+.name {
+  position: absolute;
+  left: 0;
+  top: 16px;
+  transform: translateX(-50%);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 다른 이름표나 마커 번호를 가리는 이름표 (GoogleTripMap이 지도가 멈출 때마다 정한다) */
+.hidden {
+  visibility: hidden;
+}
