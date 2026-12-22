@@ -172,6 +172,126 @@ describe("여행지 검색", () => {
     mockFetch(() => new Response("down", { status: 500 }));
     await assert.rejects(searchCitiesOnServer("둘다실패", null), SearchError);
   });
+
+  describe("부분 실패와 캐시 (파리 재현)", () => {
+    const emptyKakao = { documents: [] };
+    const parisSuggest = {
+      suggestions: [{ placePrediction: { placeId: "g-paris", structuredFormat: { mainText: { text: "파리" }, secondaryText: { text: "프랑스" } } } }],
+    };
+    const countBy = (host: string) => calls.filter((c) => c.url.includes(host)).length;
+    const isRetryError = (code: string) => (error: unknown) =>
+      error instanceof SearchError && error.code === code && /다시 검색해 주세요/.test(error.message);
+
+    it("카카오 정상 0건 + Google 503: 빈 배열 대신 재시도 오류, 회복 직후 같은 검색어는 바로 결과", async () => {
+      let googleDown = true;
+      mockFetch((url) => {
+        if (url.includes("kakao")) return Response.json(emptyKakao);
+        return googleDown ? new Response("unavailable", { status: 503 }) : Response.json(parisSuggest);
+      });
+      await assert.rejects(searchCitiesOnServer("파리-재현", null), isRetryError("PROVIDER_ERROR"));
+      await assert.rejects(searchCitiesOnServer("파리-재현", null), isRetryError("PROVIDER_ERROR"), "실패 결과는 캐시되지 않아 재시도 때 다시 조회");
+      assert.equal(countBy("googleapis"), 2);
+
+      googleDown = false;
+      const items = await searchCitiesOnServer("파리-재현", null);
+      assert.deepEqual(items.map((i) => `${i.source}:${i.name}`), ["google:파리"]);
+      assert.equal(countBy("googleapis"), 3, "회복 직후 재호출은 캐시가 아니라 Google을 다시 부른다");
+    });
+
+    it("라우트 응답: 기존 오류 규격(ok:false, PROVIDER_ERROR, 502)", async () => {
+      mockFetch((url) => (url.includes("kakao") ? Response.json(emptyKakao) : new Response("unavailable", { status: 503 })));
+      const response = await handleSearchRequest(
+        new Request("http://localhost:3000/api/cities/search?q=파리", { headers: { host: "localhost:3000" } }),
+        new RateLimiter({ windowMs: 60_000, perClient: 100, total: 100 }),
+        "test",
+        async () => Response.json({ ok: true, items: await searchCitiesOnServer("파리-라우트", null) }),
+      );
+      assert.equal(response.status, 502);
+      const body = await response.json();
+      assert.equal(body.ok, false);
+      assert.equal(body.code, "PROVIDER_ERROR");
+      assert.doesNotMatch(JSON.stringify(body), /test-google-key|unavailable/, "키·원본 응답은 화면에 보내지 않는다");
+    });
+
+    it("Google 실패 + 카카오 후보 있음: 카카오 후보를 보여 주되 캐시하지 않고, 회복 후 전체 결과", async () => {
+      let googleDown = true;
+      const kakaoBusan = { documents: [{ address_name: "부산", address_type: "REGION", x: "129.075", y: "35.1797", address: {} }] };
+      const googleOsaka = {
+        suggestions: [{ placePrediction: { placeId: "g-x", structuredFormat: { mainText: { text: "부산진" }, secondaryText: { text: "일본" } } } }],
+      };
+      mockFetch((url) => {
+        if (url.includes("kakao")) return Response.json(kakaoBusan);
+        return googleDown ? new Response("unavailable", { status: 503 }) : Response.json(googleOsaka);
+      });
+      assert.deepEqual((await searchCitiesOnServer("부산-부분", null)).map((i) => i.source), ["kakao"]);
+      googleDown = false;
+      assert.deepEqual((await searchCitiesOnServer("부산-부분", null)).map((i) => i.source), ["kakao", "google"]);
+      assert.equal(countBy("kakao"), 2, "불완전한 결과는 캐시에 남지 않았다");
+      await searchCitiesOnServer("부산-부분", null);
+      assert.equal(countBy("kakao"), 2, "완전한 결과는 정상 캐시");
+    });
+
+    it("반대 경우: 카카오 실패 + Google 후보 있음 → Google 후보, 캐시 안 함 / 카카오 실패 + Google 0건 → 오류", async () => {
+      let kakaoDown = true;
+      mockFetch((url) => {
+        if (url.includes("kakao")) return kakaoDown ? new Response("down", { status: 503 }) : Response.json(emptyKakao);
+        return Response.json(url.includes("autocomplete") ? parisSuggest : {});
+      });
+      assert.deepEqual((await searchCitiesOnServer("파리-카카오실패", null)).map((i) => i.name), ["파리"]);
+      kakaoDown = false;
+      await searchCitiesOnServer("파리-카카오실패", null);
+      assert.equal(countBy("kakao"), 2, "카카오 실패가 섞인 결과는 캐시하지 않는다");
+
+      mockFetch((url) => (url.includes("kakao") ? new Response("down", { status: 503 }) : Response.json({ suggestions: [] })));
+      await assert.rejects(searchCitiesOnServer("없는곳-카카오실패", null), isRetryError("PROVIDER_ERROR"));
+    });
+
+    it("제공자 호출 한도 초과(429)로 후보가 없으면 RATE_LIMITED 안내를 그대로 쓴다", async () => {
+      mockFetch((url) => (url.includes("kakao") ? Response.json(emptyKakao) : new Response("quota", { status: 429 })));
+      await assert.rejects(searchCitiesOnServer("파리-한도", null), isRetryError("RATE_LIMITED"));
+    });
+
+    it("Google만 설정: 키 없는 카카오를 성공으로 세지 않아 Google 실패는 오류, 정상 0건은 빈 결과", async () => {
+      delete process.env.KAKAO_REST_API_KEY;
+      mockFetch(() => new Response("unavailable", { status: 503 }));
+      await assert.rejects(searchCitiesOnServer("파리-구글만", null), isRetryError("PROVIDER_ERROR"));
+      assert.equal(countBy("kakao"), 0);
+
+      mockFetch(() => Response.json({ suggestions: [] }));
+      assert.deepEqual(await searchCitiesOnServer("없는곳-구글만", null), []);
+    });
+
+    it("카카오만 설정: 카카오 실패는 오류, 회복 후 결과", async () => {
+      delete process.env.GOOGLE_MAPS_API_KEY;
+      let kakaoDown = true;
+      const kakaoBusan = { documents: [{ address_name: "부산", address_type: "REGION", x: "129.075", y: "35.1797", address: {} }] };
+      mockFetch(() => (kakaoDown ? new Response("down", { status: 500 }) : Response.json(kakaoBusan)));
+      await assert.rejects(searchCitiesOnServer("부산-카카오만", null), isRetryError("PROVIDER_ERROR"));
+      kakaoDown = false;
+      assert.deepEqual((await searchCitiesOnServer("부산-카카오만", null)).map((i) => i.name), ["부산"]);
+      assert.equal(countBy("googleapis"), 0);
+    });
+
+    it("모두 정상 0건이면 빈 결과를 돌려주고 정상 캐시한다", async () => {
+      mockFetch((url) => Response.json(url.includes("kakao") ? emptyKakao : { suggestions: [] }));
+      assert.deepEqual(await searchCitiesOnServer("정말없는곳", null), []);
+      assert.deepEqual(await searchCitiesOnServer("  정말없는곳 ", null), []);
+      assert.equal(calls.length, 2, "두 번째는 캐시(제공자 2곳 × 1회)");
+    });
+
+    it("동시에 들어온 같은 검색은 부분 실패여도 한 번만 부르고 같은 결과를 나눠 받는다", async () => {
+      mockFetch((url) => (url.includes("kakao") ? new Response("down", { status: 503 }) : Response.json(parisSuggest)));
+      const [a, b] = await Promise.all([searchCitiesOnServer("파리-동시", null), searchCitiesOnServer("파리-동시", null)]);
+      assert.deepEqual(a, b);
+      assert.equal(countBy("kakao"), 1);
+      assert.equal(countBy("googleapis"), 1);
+
+      mockFetch((url) => (url.includes("kakao") ? Response.json(emptyKakao) : new Response("x", { status: 503 })));
+      const results = await Promise.allSettled([searchCitiesOnServer("파리-동시실패", null), searchCitiesOnServer("파리-동시실패", null)]);
+      assert.deepEqual(results.map((r) => r.status), ["rejected", "rejected"]);
+      assert.equal(countBy("kakao"), 2, "동시 실패 요청도 제공자를 한 번만 불렀다");
+    });
+  });
 });
 
 describe("호출량 제한", () => {
@@ -242,6 +362,16 @@ describe("호출량 제한", () => {
     now = 100;
     await cache.getOrLoad("x", load);
     assert.equal(loads, 2);
+  });
+
+  it("shouldStore가 false면 기다리던 요청에는 넘기되 캐시하지 않는다", async () => {
+    let loads = 0;
+    const cache = new TtlCache<number>(1000, 10, () => 0);
+    const load = async () => ++loads;
+    const [a, b] = await Promise.all([cache.getOrLoad("y", load, () => false), cache.getOrLoad("y", load, () => false)]);
+    assert.deepEqual([a, b, loads], [1, 1, 1]);
+    assert.equal(await cache.getOrLoad("y", load), 2, "저장하지 않았으므로 다시 부른다");
+    assert.equal(await cache.getOrLoad("y", load), 2);
   });
 });
 
