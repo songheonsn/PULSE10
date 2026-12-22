@@ -6,7 +6,7 @@
  *
  * - 입력 초안은 바꾸지 않는다. 실패하면 호출한 화면이 이전 초안과 입력을 그대로 유지하면 된다.
  * - 이동 조회 실패(TravelLegError: 서버 오류·키 누락·사용량 한도·경로 없음)는 ROUTING_UNAVAILABLE, 배치 불가·핀 누락은 NO_FEASIBLE_ROUTE.
- *   실패 사유가 분명하면(키 누락, 사용량 한도, 지원하지 않는 수단, 경로 없음) 메시지에 덧붙인다.
+ *   화면 문구는 실패 종류(사용량 한도, 경로 없음, 그 밖의 서버 쪽 문제)별 문구이며, 제공자 원문·키 이름은 붙이지 않는다.
  * - 성공하면 itinerary_items 전체를 교체하고 last_routed_at을 갱신한다. 장소 수 상태는 F-06 연결 지점에서 정한다.
  */
 import { getTravelLeg, getTravelLegs, TravelLegError, type GetTravelLeg, type GetTravelLegs } from "@/lib/routing/travel-leg";
@@ -30,16 +30,20 @@ export interface AutoItineraryDeps {
 
 export const ROUTING_UNAVAILABLE_MESSAGE = "이동 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.";
 
-/** 이동 조회 실패 안내. 원인이 사용자·운영자가 조치할 수 있는 것이면 덧붙인다. */
+/**
+ * 이동 조회 실패 안내(화면에 그대로 쓰는 문구). 무슨 일 + 다시 시도 방법을 한 문장씩 담는다.
+ * 서버·제공자가 준 원문(error.message)은 오류 코드·제공자 응답·환경 변수명을 담을 수 있어 화면에 붙이지 않는다.
+ * 원인 구분은 error.code로 하고, 자세한 원인은 서버 로그에 남는다.
+ */
 export function routingUnavailableMessage(error: TravelLegError): string {
   switch (error.code) {
     case "RATE_LIMITED":
-    case "NOT_CONFIGURED":
-    case "UNSUPPORTED_MODE":
-      return `${ROUTING_UNAVAILABLE_MESSAGE} (${error.message})`;
+      // 서버(/api/travel/legs)는 이 코드에 자체 한도 안내('내일 다시 시도' 등)나 고정 문구만 보낸다(publicFailureMessage).
+      return error.message || "이동시간 조회가 잠시 몰렸어요. 잠시 후 다시 시도해 주세요.";
     case "ROUTE_NOT_FOUND":
       return "두 장소 사이의 이동 경로를 찾지 못했어요. 장소를 바꾸거나 잠시 후 다시 시도해 주세요.";
     default:
+      // NOT_CONFIGURED·UNSUPPORTED_MODE·PROVIDER_ERROR·네트워크 오류: 사용자가 고칠 수 없는 서버 쪽 문제
       return ROUTING_UNAVAILABLE_MESSAGE;
   }
 }

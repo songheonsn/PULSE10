@@ -17,7 +17,8 @@
 - 새 패키지는 `npm install <패키지>`로 추가하고, 바뀐 `package.json`과 `package-lock.json`을 함께 커밋합니다.
 - `node_modules/`, `.next/` 같은 생성물과 `.env*` 파일은 `.gitignore`로 Git에서 제외합니다. 비밀 키는 커밋하지 않습니다.
 - 첫 화면(`/`)에서 새 여행 만들기(S1)나 내 일정(S7)으로 들어갑니다. S3 일정 확인은 `/trip/review`입니다.
-- API 키 없이 [부산 샘플](docs/examples/busan-trip.json)로 화면을 맞춰 볼 때는 개발용 확인 화면 `/dev/rebuild`에서 [동선 다시 짜기]를 누릅니다(`TRAVEL_TIME_PROVIDER=dev` 필요).
+- 개발용 확인 화면은 따로 없습니다. 동선 다시 짜기(F-14)는 실제 화면 S3 → S4 [동선 다시 짜기] → S6에서 확인합니다. API 키 없이 볼 때는 `.env.local`에 `PLACE_SEARCH_PROVIDER=dev`와 `TRAVEL_TIME_PROVIDER=dev`를 넣고 `npm run dev`로 S1부터 진행합니다. 이 두 값은 개발 서버에서만 동작하고 운영 빌드(`npm run build` 후 `npm start`)에서는 무시됩니다. [부산 샘플](docs/examples/busan-trip.json)은 단위 테스트(`npm test`)의 공통 데이터로 씁니다.
+- 오류 안내: 화면에는 무슨 일이 있었는지와 다시 시도하는 방법만 보여 줍니다. `NO_FEASIBLE_ROUTE`·`ROUTING_UNAVAILABLE` 같은 실패 코드는 코드 안에서만 구분하고, 키 이름·제공자 응답 원문 같은 자세한 원인은 서버 로그(`[travel-legs]`·`[place-search]` 등)에서 확인합니다.
 - 여행지·장소 검색(F-01·F-02)은 `.env.local`의 `KAKAO_REST_API_KEY`(국내), `GOOGLE_MAPS_API_KEY`(해외, Places API (New))를 서버에서만 씁니다. 키 없이 화면을 맞춰 볼 때는 `PLACE_SEARCH_PROVIDER=dev`를 명시하면 개발용 고정 목록을 쓰고 화면에 '개발용 데이터'로 표시합니다([.env.example](.env.example) 참고).
 
 ### 코드 위치
@@ -33,7 +34,7 @@
 | `src/lib/draft-store.ts` | 화면 사이 편집 초안(sessionStorage)과 기기 단위 사용자 ID(localStorage)의 안전한 읽기·쓰기, 초안 형식 검사(`isTripDraft`). 화면은 브라우저 저장소를 직접 쓰지 않고 이 파일을 쓴다. 쓰기는 예외 대신 `{ ok }` 결과를 돌려주므로 실패하면 다음 화면으로 넘어가지 않는다. |
 | `src/lib/trip.ts` | 일차별 묶기, 날짜·시각 표시 같은 화면 공통 계산 |
 | `src/lib/itinerary/` | F-05 자동 동선 계산(`plan-itinerary.ts`), F-06 장소 수 판단 연결 지점(`place-count.ts`). 화면·F-14는 `@/lib/rebuild/generate-itinerary`의 `generateItinerary`를 부른다. |
-| `src/lib/routing/travel-leg.ts` | F-05·F-13·F-14 공통 `getTravelLeg`(구간 하나, 실제 출발 시각)·`getTravelLegs`(계획용 일괄 조회). 서버 `/api/travel/legs`를 부른다. 개발 서버에서 `sessionStorage.setItem("pulse10:dev:routing-fail", "1")`로 이동 조회 실패를 재현할 수 있다. |
+| `src/lib/routing/travel-leg.ts` | F-05·F-13·F-14 공통 `getTravelLeg`(구간 하나, 실제 출발 시각)·`getTravelLegs`(계획용 일괄 조회). 서버 `/api/travel/legs`를 부른다. 개발 서버(`npm run dev`)에서만 `sessionStorage.setItem("pulse10:dev:routing-fail", "1")`로 이동 조회 실패를 재현할 수 있다(운영 빌드에서는 무시). |
 | `src/lib/routing/server/` | 이동시간 서버 전용 코드: 카카오맵 대중교통(`kakao-transit.ts`)·카카오모빌리티·Google Routes 호출, 이동수단 선택 규칙(`policy.ts`), 현지 시각→UTC(`timezone.ts`), 호출량 제한(`limits.ts`) |
 | `src/lib/routing/planning-matrix.ts` | 동선 계획용 후보 구간 선택과 행렬. 장소마다 가까운 4곳만 조회해 호출량을 줄인다. |
 

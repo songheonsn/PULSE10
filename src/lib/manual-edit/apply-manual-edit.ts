@@ -192,7 +192,7 @@ async function fetchLeg(travelLeg: GetTravelLeg, from: Place, to: Place, departu
   try {
     leg = await travelLeg({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, departure);
   } catch (error) {
-    // 키 누락·사용량 한도·경로 없음처럼 원인이 분명하면 F-05와 같은 안내를 쓴다. 수정 전 일정은 그대로다.
+    // F-05와 같은 실패 종류별 안내를 쓴다(서버 원문·키 이름은 화면에 쓰지 않는다). 수정 전 일정은 그대로다.
     const message =
       error instanceof TravelLegError ? routingUnavailableMessage(error) : "이동 정보를 불러오지 못했어요. 다시 시도해 주세요.";
     throw new EditError("ROUTING_UNAVAILABLE", message);

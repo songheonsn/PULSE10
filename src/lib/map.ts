@@ -1,6 +1,6 @@
 /**
- * 지도 표시용 공통 계산 (S2·S3·S4·S6). 지도 제공자 연동 전에는 위경도를 화면 좌표로 옮겨 그린다.
- * 제공자를 붙일 때도 마커 목록(MapMarker[])은 그대로 넘기고, 이 파일의 투영 함수만 쓰지 않으면 된다.
+ * 지도 표시용 공통 계산 (S2·S3·S4·S6). 마커 목록(MapMarker[])은 카카오·Google 지도와 좌표 배치도가 함께 쓴다.
+ * 좌표 배치도(S2, 그리고 S3·S4·S6에서 지도를 불러오지 못했을 때)는 이 파일의 투영 함수로 위경도를 화면 좌표로 옮겨 그린다.
  * 표시 규칙은 docs/design.md "지도 핀·마커"를 따른다.
  */
 import type { LatLng, TripDraft } from "@/types";
@@ -90,4 +90,19 @@ export function projectToViewport(points: LatLng[], center: LatLng, viewport: Ma
     // 화면 y는 아래로 갈수록 커지고 위도는 북쪽으로 커진다.
     y: viewport.height / 2 - (p.lat - midLat) * scale,
   }));
+}
+
+/** 좌표 배치도를 어떤 이유로 그리는지. layout은 S2의 기본 표시, fallback은 지도를 불러오지 못해 대신 그릴 때 */
+export type CoordinateLayoutVariant = "layout" | "fallback";
+
+/**
+ * 좌표 배치도 아래 설명. 실제 지도가 아니므로 지금 보이는 방식(거리 비율, 위쪽이 북쪽, 도로·지명 없음)을 알린다.
+ * 마커가 없으면 빈 상태 안내와 어긋나지 않게 위치 설명을 빼고, 대체 표시는 지도를 불러오지 못했다는 사실만 알린다.
+ */
+export function coordinateLayoutCaption(variant: CoordinateLayoutVariant, markerCount: number): string | null {
+  if (variant === "fallback") {
+    return markerCount === 0 ? "지도를 불러오지 못했어요." : "지도를 불러오지 못해 장소 위치만 거리 비율대로 나타냈어요(위쪽이 북쪽).";
+  }
+  if (markerCount === 0) return null;
+  return "장소 위치를 거리 비율대로 점으로 나타냈어요(위쪽이 북쪽). 도로와 지명은 표시하지 않아요.";
 }

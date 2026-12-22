@@ -81,7 +81,7 @@ export function CurrentTripReview({ editPlacesHref, editOrderHref }: { editPlace
   return (
     <>
       {isDevelopmentTravelProvider && (
-        <p className="sample-note page-note">이동시간은 개발용 어림값입니다 (실제 이동 서비스 연동 전)</p>
+        <p className="sample-note page-note">이동시간은 개발용 어림값이에요. 실제 경로로 조회한 값이 아니에요.</p>
       )}
       {/* 다른 여행으로 바뀌면 선택한 날짜 등 화면 상태를 처음부터 시작한다. */}
       <TripReview

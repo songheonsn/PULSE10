@@ -275,7 +275,7 @@ section h2 {
   color: var(--accent);
 }
 
-/* 번호 마커 지도 (S2·S3·S4·S6 공통). 지도 제공자 연동 전 좌표 배치도 */
+/* 번호 마커 좌표 배치도 (S2, 그리고 S3·S4·S6에서 지도를 불러오지 못했을 때) */
 .trip-map {
   margin: 0 0 14px;
 }
@@ -338,7 +338,7 @@ section h2 {
   margin-top: 4px;
   font-size: 11px;
   color: var(--text-muted);
-  text-align: right;
+  text-align: left;
 }
 
 /* 카카오 지도 위 번호 마커 (S6 F-15). 크기는 좌표 배치도(360×220)와 같은 비율.

@@ -28,7 +28,7 @@ import { getTravelLeg, getTravelLegs, TravelLegError, type GetTravelLeg, type Tr
 import type { LatLng } from "@/types";
 import type { TravelConfig } from "@/lib/routing/server/config";
 import type { ScheduleResult, TripDraft } from "@/types";
-import { computeAutoItinerary, type AutoItineraryDeps } from "./auto-itinerary";
+import { computeAutoItinerary, ROUTING_UNAVAILABLE_MESSAGE, routingUnavailableMessage, type AutoItineraryDeps } from "./auto-itinerary";
 
 const NOW = new Date("2026-12-19T00:00:00Z");
 const BUSAN_TRIP = { city: "부산", ...BUSAN, start: "2026-12-21", end: "2026-12-22" }; // 월·화
@@ -163,6 +163,28 @@ describe("F-05 자동 생성 (해외, Google)", () => {
   });
 });
 
+describe("이동 조회 실패 문구 (S2·S4·S5 공통)", () => {
+  // 서버가 예전처럼 원문을 보내거나 브라우저가 직접 만든 실패여도 화면 문구에는 넣지 않는다.
+  const RAW = "국내 이동시간 조회에 필요한 KAKAO_REST_API_KEY가 서버에 설정되지 않았어요. (HTTP 401 code -401)";
+
+  for (const code of ["NOT_CONFIGURED", "PROVIDER_ERROR", "UNSUPPORTED_MODE", "BAD_REQUEST", "FORBIDDEN", null] as const) {
+    test(`${code ?? "코드 없음(네트워크·형식 오류)"}: 원문 없이 잠시 후 다시 시도 안내`, () => {
+      assert.equal(routingUnavailableMessage(new TravelLegError(RAW, { code })), ROUTING_UNAVAILABLE_MESSAGE);
+    });
+  }
+
+  test("경로 없음은 장소를 바꾸거나 다시 시도하라고 안내", () => {
+    const message = routingUnavailableMessage(new TravelLegError(RAW, { code: "ROUTE_NOT_FOUND" }));
+    assert.match(message, /경로를 찾지 못했어요. 장소를 바꾸거나 잠시 후 다시 시도해 주세요/);
+  });
+
+  test("한도는 서버가 보낸 안내(이미 화면용 문구)를 쓰고, 비어 있으면 기본 문구", () => {
+    const daily = "오늘 쓸 수 있는 대중교통 이동시간 조회 횟수를 모두 썼어요. 내일 다시 시도해 주세요.";
+    assert.equal(routingUnavailableMessage(new TravelLegError(daily, { code: "RATE_LIMITED" })), daily);
+    assert.match(routingUnavailableMessage(new TravelLegError("", { code: "RATE_LIMITED" })), /잠시 후 다시 시도해 주세요/);
+  });
+});
+
 describe("실패 시 보존", () => {
   const input = makeDraft(scatteredPlaces(6, BUSAN, 5, 3), BUSAN_TRIP);
 
@@ -171,14 +193,14 @@ describe("실패 시 보존", () => {
     [
       "카카오맵 대중교통 권한 없음(403, code -3)",
       { failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 403, body: { code: -3, msg: "disabled" } } } },
-      /카카오맵 키로 길찾기\(대중교통·도보\)를 조회할 수 없어요\(code -3\)/,
+      /이동 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요./,
     ],
     [
       "카카오맵 대중교통 호출 한도(400, code -10)",
       { failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 400, body: { code: -10, msg: "API limit has been exceeded." } } } },
-      /카카오맵 길찾기 호출 한도를 넘었어요\(code -10\)/,
+      /이동시간 조회가 잠시 몰렸어요. 잠시 후 다시 시도해 주세요./,
     ],
-    ["API 키 누락", { config: testConfig({ kakaoKey: null }) }, /KAKAO_REST_API_KEY/],
+    ["API 키 누락", { config: testConfig({ kakaoKey: null }) }, /이동 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요./],
     ["사용량 한도", { config: testConfig({}, { TRAVEL_TIME_DAILY_UNITS: "2" }) }, /사용량 한도/],
     ["대중교통 하루 상한", { config: testConfig({}, { TRAVEL_TIME_KAKAO_TRANSIT_DAILY: "3" }) }, /대중교통 이동시간 조회 횟수를 모두 썼어요/],
   ] as const) {
@@ -188,6 +210,8 @@ describe("실패 시 보존", () => {
       const result = await computeAutoItinerary(input, deps);
       assert.equal(!result.ok && result.code, "ROUTING_UNAVAILABLE");
       assert.match(!result.ok ? result.message : "", pattern);
+      // 화면 문구에는 오류 코드·제공자 원문·환경 변수명을 넣지 않는다(docs/design.md 문구 금지).
+      assert.doesNotMatch(!result.ok ? result.message : "", /[A-Z][A-Z_]{4,}|code|HTTP|카카오|Google|\(/);
       assert.deepEqual(input, snapshot);
     });
   }

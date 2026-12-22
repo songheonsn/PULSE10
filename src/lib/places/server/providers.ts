@@ -30,6 +30,9 @@ import {
 } from "./normalize";
 
 /** 검색 실패. message는 화면에 그대로 보여 줄 수 있는 문구다(키·내부 응답을 넣지 않는다). */
+/** 여행지 좌표를 받지 못함. 이 서버가 정한 문구라 응답에 그대로 보낸다(다른 여행지를 고르게 안내). */
+export const CITY_COORDINATES_MISSING_MESSAGE = "여행지 위치를 받지 못했어요. 다른 여행지를 골라 주세요.";
+
 export class SearchError extends Error {
   readonly code: SearchErrorCode;
   /** 서버 로그용 원인. 화면에 보내지 않는다. */
@@ -201,6 +204,6 @@ export async function resolveGoogleCity(placeId: string, sessionToken: string | 
     { headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "id,displayName,location" } },
   );
   const city = fromGoogleCityDetails(data);
-  if (!city) throw new SearchError("PROVIDER_ERROR", "여행지 좌표를 받지 못했습니다. 다른 여행지를 골라 주세요.");
+  if (!city) throw new SearchError("PROVIDER_ERROR", CITY_COORDINATES_MISSING_MESSAGE);
   return city;
 }

@@ -122,7 +122,7 @@ export function GoogleTripMap({
   }, [maps, failed, stableMarkers, showRoute, centerLat, centerLng]);
 
   if (status === "fallback") {
-    return <TripMap markers={markers} center={center} showRoute={showRoute} label={label} emptyMessage={emptyMessage} />;
+    return <TripMap markers={markers} center={center} showRoute={showRoute} label={label} emptyMessage={emptyMessage} variant="fallback" />;
   }
 
   return (

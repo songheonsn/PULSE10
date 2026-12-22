@@ -98,7 +98,7 @@ export function rebuildItinerary(draft: TripDraft): Promise<ScheduleResult> {
 }
 
 /**
- * 계산 함수를 바꿔 끼울 수 있는 rebuildItinerary. 실패 흐름 확인용(/dev/rebuild)이며,
+ * 계산 함수를 바꿔 끼울 수 있는 rebuildItinerary. 실패 흐름 테스트용이며,
  * 화면 연동에서는 위의 rebuildItinerary(draft)를 쓴다.
  */
 export async function rebuildItineraryWith(draft: TripDraft, generate: GenerateItinerary): Promise<ScheduleResult> {

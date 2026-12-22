@@ -1,13 +1,14 @@
 /**
- * 번호 마커 지도 (S3 F-08, S2 F-03, S6 F-15, S4 F-11에서 재사용).
- * 지도 제공자 연동 전에는 위경도를 SVG 좌표로 옮긴 배치도로 그린다.
+ * 좌표 배치도: 위경도를 거리 비율(위쪽이 북쪽)대로 SVG에 옮겨 번호 마커로 그린다. 도로·지명 같은 지도 배경은 없다.
+ * - S2(F-03)는 항상 이 배치도를 쓴다.
+ * - S3·S4·S6은 카카오·Google 지도를 쓰고, 키가 없거나 지도를 불러오지 못하면 이 배치도로 대신 그린다(variant="fallback").
  * - 마커 번호는 넘겨받은 label을 그대로 쓴다(S3·S6은 seq, S2·S4는 list_no).
  * - showRoute면 마커를 넘겨받은 순서대로 선으로 잇는다(S3·S6).
  * - 핀은 --pin 색, '새로 추가'(dashed)는 점선 테두리.
  * - size="large"는 세로가 긴 배치도로 그린다(S2 F-03 '지도 크게 보기').
  */
 import type { LatLng } from "@/types";
-import { projectToViewport, type MapMarker } from "@/lib/map";
+import { coordinateLayoutCaption, projectToViewport, type CoordinateLayoutVariant, type MapMarker } from "@/lib/map";
 
 interface TripMapProps {
   markers: MapMarker[];
@@ -20,6 +21,8 @@ interface TripMapProps {
   emptyMessage?: string;
   /** 기본(default)은 목록 위 작은 지도, large는 크게 보기용 세로가 긴 지도 */
   size?: "default" | "large";
+  /** fallback이면 지도를 불러오지 못해 대신 그린다는 안내를 붙인다(S3·S4·S6). */
+  variant?: CoordinateLayoutVariant;
 }
 
 const VIEWPORTS = {
@@ -35,8 +38,10 @@ export function TripMap({
   label,
   emptyMessage = "표시할 장소가 없어요.",
   size = "default",
+  variant = "layout",
 }: TripMapProps) {
   const viewport = VIEWPORTS[size];
+  const caption = coordinateLayoutCaption(variant, markers.length);
   const points = projectToViewport(markers, center, viewport);
   const routeText = markers
     .map((m) => `${m.label} ${m.name}${m.pinned ? "(핀)" : ""}${m.dashed ? "(새로 추가)" : ""}`)
@@ -85,7 +90,7 @@ export function TripMap({
           </text>
         )}
       </svg>
-      <figcaption className="trip-map-caption">지도 연동 전 좌표 배치도</figcaption>
+      {caption && <figcaption className="trip-map-caption">{caption}</figcaption>}
     </figure>
   );
 }
