@@ -11,6 +11,7 @@
  * 키(NEXT_PUBLIC_KAKAO_MAP_JS_KEY)가 없거나 SDK를 불러오지 못하면 기존 TripMap 좌표 배치도로 그린다.
  * 여행지(center)가 국내가 아니어도 좌표 배치도로 그린다. 해외는 카카오 지도 정보가 적고, Google 장소 데이터를
  * Google이 아닌 지도에 표시하는 것은 약관상 제한될 수 있다. 국내 판정은 장소 검색 제공자 선택과 같은 기준(isInSouthKorea)을 쓴다.
+ * S3·S6은 DayRouteMap을 거쳐 해외면 GoogleTripMap으로 그린다.
  * S2(F-03)의 PlaceMap은 아직 TripMap을 쓴다. 같은 props이므로 import만 바꾸면 이 지도로 옮길 수 있다.
  */
 "use client";
@@ -55,7 +56,7 @@ export function KakaoTripMap({
   label,
   emptyMessage = "표시할 장소가 없어요.",
 }: KakaoTripMapProps) {
-  // 해외 여행지는 키가 없을 때처럼 SDK를 요청하지 않는다. Google 지도 컴포넌트가 생기면 그쪽으로 바꾼다.
+  // 해외 여행지는 키가 없을 때처럼 SDK를 요청하지 않는다. S3·S6의 해외 지도는 DayRouteMap이 GoogleTripMap으로 그린다.
   const appKey = isInSouthKorea(center) ? getKakaoMapKey() : "";
   const [maps, setMaps] = useState<KakaoMaps | null>(null);
   const [failed, setFailed] = useState(false);

@@ -5,8 +5,8 @@
  * 제목 줄에서 S4 '장소 추가·삭제'와 S5 '순서·시간 수정'으로 가고, 화면 아래 '저장'은 S6과 같은
  * 저장 동작(useSaveTrip, F-16)을 써서 성공하면 S7 내 일정으로 간다. '← 처음으로'는 첫 화면(/)으로 가며, 초안은 그대로 남아
  * 첫 화면에서 이어서 볼 수 있다.
- * 선택한 날짜(selectedDayNo) 하나로 타임라인과 지도를 함께 바꾼다. 지도는 S6과 같은 카카오 지도(KakaoTripMap)이고,
- * 키가 없거나 불러오지 못했거나 해외 여행지면 좌표 배치도(TripMap)로 그린다.
+ * 선택한 날짜(selectedDayNo) 하나로 타임라인과 지도를 함께 바꾼다. 지도는 S6과 같은 DayRouteMap으로, 국내는 카카오 지도,
+ * 해외는 Google 지도다. 키가 없거나 불러오지 못하면 좌표 배치도(TripMap)로 그리고, 저장은 지도와 무관하게 동작한다.
  */
 "use client";
 
@@ -20,7 +20,7 @@ import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlace
 import { DayTabs, dayPanelId, dayTabId } from "./DayTabs";
 import { DayTimeline } from "./DayTimeline";
 import { PlaceCountBanner } from "./PlaceCountBanner";
-import { KakaoTripMap } from "./KakaoTripMap";
+import { DayRouteMap } from "./DayRouteMap";
 
 interface TripReviewProps {
   draft: TripDraft;
@@ -110,7 +110,7 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
           >
             {/* 빈 날은 지도를 그리지 않는다. 같은 안내를 DayTimeline이 보여 주므로 두 번 나오지 않게 한다. */}
             {selectedDay.entries.length > 0 && (
-              <KakaoTripMap
+              <DayRouteMap
                 markers={getDayMarkers(selectedDay)}
                 center={{ lat: trip.city_lat, lng: trip.city_lng }}
                 showRoute
