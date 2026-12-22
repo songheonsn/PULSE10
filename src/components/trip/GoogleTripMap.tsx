@@ -134,7 +134,6 @@ export function GoogleTripMap({
         label={label}
         emptyMessage={emptyMessage}
         size={size}
-        variant="fallback"
       />
     );
   }

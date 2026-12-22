@@ -21,38 +21,38 @@ function fakeDialog(log: string[], { refuseOpen = false } = {}): MapDialogElemen
 }
 
 describe("S2 지도 크게 보기 대화상자 (F-03)", () => {
-  test("대화상자를 먼저 보이게 한 뒤 큰 지도를 그리게 한다", () => {
+  test("대화상자를 먼저 보이게 한 뒤 큰 지도를 만들게 한다", () => {
     const log: string[] = [];
-    const dialog = fakeDialog(log);
-    openMapDialog(dialog, (open) => log.push(`setOpen:${open}`));
-    assert.deepEqual(log, ["showModal", "setOpen:true"]);
+    openMapDialog(fakeDialog(log), () => log.push("opened"));
+    assert.deepEqual(log, ["showModal", "opened"]);
   });
 
-  test("이미 열려 있으면 다시 열거나 큰 지도를 또 그리지 않는다", () => {
+  test("이미 열려 있으면 다시 열지 않는다", () => {
     const log: string[] = [];
     const dialog = fakeDialog(log);
-    const setOpen = (open: boolean) => log.push(`setOpen:${open}`);
-    openMapDialog(dialog, setOpen);
-    openMapDialog(dialog, setOpen);
-    assert.deepEqual(log, ["showModal", "setOpen:true"]);
+    const onOpened = () => log.push("opened");
+    openMapDialog(dialog, onOpened);
+    openMapDialog(dialog, onOpened);
+    assert.deepEqual(log, ["showModal", "opened"]);
   });
 
-  test("반복해서 열고 닫아도 열 때마다 한 번씩 큰 지도를 그린다", () => {
+  test("닫았다가 다시 열 수 있다", () => {
     const log: string[] = [];
     const dialog = fakeDialog(log);
-    const setOpen = (open: boolean) => log.push(`setOpen:${open}`);
+    const onOpened = () => log.push("opened");
     for (let i = 0; i < 3; i += 1) {
-      openMapDialog(dialog, setOpen);
+      openMapDialog(dialog, onOpened);
       dialog.close();
     }
-    assert.deepEqual(log, Array(3).fill(["showModal", "setOpen:true", "close"]).flat());
+    assert.deepEqual(log, Array(3).fill(["showModal", "opened", "close"]).flat());
+    assert.equal(dialog.open, false);
   });
 
-  test("대화상자가 없거나 열리지 않았으면 큰 지도를 그리지 않는다", () => {
+  test("대화상자가 없거나 열리지 않았으면 큰 지도를 만들지 않는다", () => {
     const log: string[] = [];
-    const setOpen = (open: boolean) => log.push(`setOpen:${open}`);
-    openMapDialog(null, setOpen);
-    openMapDialog(fakeDialog(log, { refuseOpen: true }), setOpen);
+    const onOpened = () => log.push("opened");
+    openMapDialog(null, onOpened);
+    openMapDialog(fakeDialog(log, { refuseOpen: true }), onOpened);
     assert.deepEqual(log, ["showModal"]);
   });
 

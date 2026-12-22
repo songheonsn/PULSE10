@@ -13,6 +13,8 @@
  * Google이 아닌 지도에 표시하는 것은 약관상 제한될 수 있다. 국내 판정은 장소 검색 제공자 선택과 같은 기준(isInSouthKorea)을 쓴다.
  * S2·S3·S4·S6은 RegionTripMap을 거쳐 해외면 GoogleTripMap으로 그린다.
  * size="large"는 S2(F-03) '크게 보기' 대화상자의 세로가 긴 지도다. 대체 표시도 같은 크기의 좌표 배치도로 그린다.
+ * 이 지도는 처음 연 뒤 대화상자를 닫아도 남아 있다(크기 0). 숨어 있는 동안에는 범위 맞추기와 이름표 정리를 미루고,
+ * 다시 보여 크기가 생기면(ResizeObserver) 지도 크기를 다시 계산하고 그때의 마커로 범위와 이름표를 맞춘다.
  */
 "use client";
 
@@ -69,6 +71,8 @@ export function KakaoTripMap({
   const mapRef = useRef<KakaoMap | null>(null);
   /** 범위 다시 맞추기 (크기가 바뀔 때도 쓴다) */
   const fitRef = useRef<() => void>(() => {});
+  /** 이름표 겹침 다시 정리 (크기가 바뀔 때도 쓴다) */
+  const labelsRef = useRef<() => void>(() => {});
 
   // markers는 렌더마다 새 배열이라 내용으로 비교한다.
   const markersKey = JSON.stringify(markers);
@@ -105,8 +109,10 @@ export function KakaoTripMap({
     mapRef.current = map;
 
     const observer = new ResizeObserver(() => {
+      if (isHidden(container)) return;
       map.relayout();
       fitRef.current();
+      labelsRef.current();
     });
     observer.observe(container);
     return () => {
@@ -153,6 +159,7 @@ export function KakaoTripMap({
     overlays.forEach((overlay) => overlay.setMap(map));
 
     fitRef.current = () => {
+      if (isHidden(container)) return;
       if (positions.length === 0) {
         map.setLevel(CITY_LEVEL);
         map.setCenter(new maps.LatLng(centerLat, centerLng));
@@ -170,6 +177,7 @@ export function KakaoTripMap({
 
     // 지도가 멈출 때마다(처음 그림·확대·이동 뒤) 이름표 겹침을 다시 정리한다.
     const layoutLabels = () => {
+      if (isHidden(container)) return;
       const projection = map.getProjection();
       const names = elements.map((el) => el.querySelector<HTMLElement>(".kakao-map-name"));
       const items = positions.map((position, i) => {
@@ -183,10 +191,12 @@ export function KakaoTripMap({
       });
       pickVisibleLabels(items).forEach((visible, i) => names[i]?.classList.toggle("is-hidden", !visible));
     };
+    labelsRef.current = layoutLabels;
     maps.event.addListener(map, "idle", layoutLabels);
     layoutLabels();
 
     return () => {
+      labelsRef.current = () => {};
       maps.event.removeListener(map, "idle", layoutLabels);
       overlays.forEach((overlay) => overlay.setMap(null));
     };
@@ -201,7 +211,6 @@ export function KakaoTripMap({
         label={label}
         emptyMessage={emptyMessage}
         size={size}
-        variant="fallback"
       />
     );
   }
@@ -224,6 +233,11 @@ export function KakaoTripMap({
       )}
     </figure>
   );
+}
+
+/** 크기가 0이면(닫힌 대화상자 안) 범위·이름표를 계산해도 맞지 않는다. */
+function isHidden(container: HTMLElement): boolean {
+  return container.clientWidth === 0 || container.clientHeight === 0;
 }
 
 /** 번호 원형 마커와 장소 이름. 위치 기준점이 원의 가운데가 되도록 CSS에서 옮긴다. */

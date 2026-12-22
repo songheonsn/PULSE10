@@ -5,8 +5,8 @@
  * list_no 번호 마커를 그린다(연결선 없음). 키가 없거나 지도를 불러오지 못하면(키 거부 포함) 좌표 배치도로 그린다.
  * 지도 실패는 장소 검색·담기·삭제·핀·동선 만들기에 영향을 주지 않는다.
  * 마커는 목록과 같은 getListedMarkers 결과라 장소를 담거나 삭제하면 목록과 함께 바뀐다.
- * '크게 보기'는 같은 마커를 세로가 긴 지도(size="large")로 대화상자에 띄운다. 큰 지도는 대화상자가 열려 있을 때만
- * 그리고(place-map-dialog.ts), 열 때마다 보이는 크기에 맞춰 범위를 맞춘다.
+ * '크게 보기'는 같은 마커를 세로가 긴 지도(size="large")로 대화상자에 띄운다. 큰 지도는 처음 열 때 만들고
+ * 닫아도 남겨 두어 다시 쓴다. 열 때마다 보이는 크기에 맞춰 범위와 이름표를 다시 맞춘다(place-map-dialog.ts).
  */
 import { useRef, useState } from "react";
 import { RegionTripMap } from "@/components/trip/RegionTripMap";
@@ -25,7 +25,8 @@ const EMPTY_MESSAGE = "장소를 담으면 지도에 번호로 표시됩니다."
 
 export function PlaceMap({ markers, center }: PlaceMapProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  /** 대화상자를 한 번이라도 열었는지. 연 뒤에야 큰 지도를 만든다. */
+  const [dialogMapCreated, setDialogMapCreated] = useState(false);
 
   return (
     <section className="place-map" aria-labelledby="place-map-title">
@@ -34,7 +35,7 @@ export function PlaceMap({ markers, center }: PlaceMapProps) {
         <button
           type="button"
           className="text-button"
-          onClick={() => openMapDialog(dialogRef.current, setDialogOpen)}
+          onClick={() => openMapDialog(dialogRef.current, () => setDialogMapCreated(true))}
           aria-haspopup="dialog"
         >
           크게 보기
@@ -46,8 +47,6 @@ export function PlaceMap({ markers, center }: PlaceMapProps) {
         ref={dialogRef}
         className="map-dialog"
         aria-labelledby="map-dialog-title"
-        // 닫기 버튼·Esc·배경 누르기 모두 여기로 모인다. 닫히면 큰 지도를 지운다.
-        onClose={() => setDialogOpen(false)}
         onClick={(e) => {
           if (isBackdropClick(e.target, e.currentTarget)) e.currentTarget.close();
         }}
@@ -61,7 +60,7 @@ export function PlaceMap({ markers, center }: PlaceMapProps) {
               닫기
             </button>
           </div>
-          {dialogOpen && (
+          {dialogMapCreated && (
             <RegionTripMap markers={markers} center={center} label={LABEL} emptyMessage={EMPTY_MESSAGE} size="large" />
           )}
         </div>
