@@ -9,6 +9,7 @@
  *
  * 장소 검색은 S2와 같은 PlaceSearch 컴포넌트(F-02, 국내 카카오·해외 Google)를, 장소·핀 기능은 F-02·F-04(@/lib/trip-places)를, 재구성은 F-14(@/lib/rebuild/rebuild-itinerary)를 쓴다.
  * 성공하면 결과를 초안 저장소(@/lib/draft-store)에 쓰고 S6 수정 결과 확인(/trip/result?from=rebuild)으로 간다.
+ * 결과를 저장소에 쓰지 못하면 S6로 가지 않고, 편집한 목록과 마지막 유효한 일정을 그대로 둔 채 원인을 알린다.
  * S6의 '다시 수정'은 이 화면으로 돌아오고, 저장소의 결과에서 이어서 편집한다.
  * 다시 짜지 않은 변경은 저장하지 않으므로, S3로 돌아가기 전에 안내하고 확인을 받는다.
  * 담은 장소 지도(F-11)는 S3·S6과 같은 RegionTripMap(국내 카카오 지도·해외 Google 지도)에 목록과 같은 list_no 번호 마커로 그리고,
@@ -60,6 +61,8 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   const router = useRouter();
   // '동선 다시 짜기'에 성공해 S6로 이동하는 중. 이동하는 동안 다시 누르거나 편집하지 못하게 막는다.
   const [leaving, setLeaving] = useState(false);
+  /** 재구성 결과를 초안 저장소에 쓰지 못한 이유 */
+  const [storageError, setStorageError] = useState<string | null>(null);
   // 다시 짜는 중에 브라우저 뒤로 가기 등으로 화면을 떠나면, 늦게 온 결과로 저장·이동하지 않는다.
   const mounted = useRef(true);
   useEffect(() => {
@@ -104,6 +107,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
     if (rebuild.pending || leaving || next === draft) return;
     // 목록이 바뀌면 이전 재구성 결과·오류 안내는 더 이상 맞지 않는다. 마지막 유효한 일정은 그대로 둔다.
     setRebuild((state) => ({ ...state, editingDraft: next, error: null }));
+    setStorageError(null);
   }
 
   function handleAdd(place: Place) {
@@ -117,12 +121,21 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
   async function handleRebuild() {
     if (rebuild.pending || leaving || listed.length === 0) return;
     setRebuild(startRebuild);
+    setStorageError(null);
     const result = await rebuildItinerary(draft);
     if (!mounted.current) return;
-    setRebuild((state) => applyRebuildResult(state, result));
     if (result.ok) {
       // 새 유효 일정을 S3·S6와 함께 쓰는 초안 저장소에 두고 S6에서 확인한다.
-      saveCurrentDraft(result.draft);
+      const saved = saveCurrentDraft(result.draft);
+      if (!saved.ok) {
+        // 저장소에 없는 결과로 S6에 가면 이전 일정이 보인다. 편집한 목록을 그대로 두고 다시 누를 수 있게 한다.
+        setRebuild((state) => ({ ...state, pending: false }));
+        setStorageError(`동선을 다시 짰지만 결과 화면으로 넘기지 못했어요. 편집한 목록은 그대로 두었어요. ${saved.message}`);
+        return;
+      }
+    }
+    setRebuild((state) => applyRebuildResult(state, result));
+    if (result.ok) {
       setAddedIds(new Set());
       setLeaving(true);
       router.push(resultPath("rebuild"));
@@ -229,6 +242,11 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
       </section>
 
       <section className="rebuild-bar" aria-live="polite">
+        {storageError && (
+          <p className="rebuild-error" role="alert">
+            {storageError}
+          </p>
+        )}
         {rebuild.error && (
           <p className="rebuild-error" role="alert">
             {/* 실패 코드는 화면에 쓰지 않는다(docs/design.md "문구 금지"). 이유와 다음 행동은 message에 들어 있다. */}
@@ -247,7 +265,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
             ? "동선을 다시 짜는 중…"
             : leaving
               ? "결과 화면으로 이동하는 중…"
-              : rebuild.error
+              : rebuild.error || storageError
                 ? "다시 시도"
                 : "동선 다시 짜기"}
         </button>

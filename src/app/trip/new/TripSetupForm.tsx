@@ -5,13 +5,15 @@
  * 여행지 검색·선택, 시작일·종료일, 인원 증감을 받고, 입력이 유효할 때만 초안을 만들어 S2로 넘어간다.
  * 여행지는 국내 지명(카카오)과 해외 도시(Google)를 입력하는 동안 검색하고, 목록에서 고른 것만 쓴다.
  * 고른 여행지의 좌표로 S2·S4 장소 검색 제공자가 정해진다(국내 카카오, 해외 Google).
+ * 브라우저 저장소가 막혀 있거나 공간이 부족해 사용자 ID·초안을 기록하지 못하면 S2로 넘어가지 않고,
+ * 입력을 그대로 둔 채 원인과 고치는 방법을 보여준다. 버튼은 다시 누를 수 있게 둔다.
  */
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { useDebouncedSearch } from "@/components/places/use-debounced-search";
 import { createCitySearchSession, resolveCity, searchCities, type CitySearchItem } from "@/lib/cities";
 import { createLatestRequest } from "@/lib/latest-request";
-import { getDeviceUserId, saveCurrentDraft } from "@/lib/draft-store";
+import { readDeviceUserId, saveCurrentDraft } from "@/lib/draft-store";
 import { formatTripLength, getDayCount } from "@/lib/trip";
 import { createTripDraft, validateTripInput, type TripInputErrors } from "@/lib/trip-draft";
 import type { CitySelection, TripInput } from "@/types";
@@ -46,6 +48,8 @@ export default function TripSetupForm() {
   const [partyText, setPartyText] = useState("2");
   const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
   const [submitting, setSubmitting] = useState(false);
+  /** 브라우저 저장소에 기록하지 못한 이유. 다시 누르면 지운다. */
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   const partySize = partyText.trim() === "" ? Number.NaN : Number(partyText);
   const input: TripInput = { city, start_date: startDate, end_date: endDate, party_size: partySize };
@@ -90,11 +94,24 @@ export default function TripSetupForm() {
     if (submitting) return;
     setTouched({ city: true, start_date: true, end_date: true, party_size: true });
 
-    const result = createTripDraft(input, { userId: getDeviceUserId() });
+    setStorageError(null);
+    if (!isValid) return;
+
+    const user = readDeviceUserId();
+    if (!user.ok) {
+      setStorageError(`여행을 시작하지 못했어요. ${user.message} 입력한 내용은 그대로 두었어요.`);
+      return;
+    }
+    const result = createTripDraft(input, { userId: user.id });
     if (!result.ok) return;
 
+    // 초안을 기록하지 못하면 S2에 이전 초안이 보이거나 빈 화면이 되므로 넘어가지 않는다.
+    const saved = saveCurrentDraft(result.draft);
+    if (!saved.ok) {
+      setStorageError(`여행 정보를 장소 정하기로 넘기지 못했어요. ${saved.message} 입력한 내용은 그대로 두었어요.`);
+      return;
+    }
     setSubmitting(true);
-    saveCurrentDraft(result.draft);
     router.push("/trip/places");
   }
 
@@ -253,6 +270,11 @@ export default function TripSetupForm() {
         </p>
       </div>
 
+      {storageError && (
+        <p className="field-error" role="alert">
+          {storageError}
+        </p>
+      )}
       <button type="submit" className="primary-button" disabled={!isValid || submitting}>
         다음: 장소 정하기
       </button>

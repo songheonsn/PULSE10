@@ -3,12 +3,14 @@
 /**
  * S2 장소 검색·담기·삭제 (F-02), 담은 장소 지도 (F-03), 장소별 핀 켜기·끄기 (F-04), 동선 생성 (F-05).
  * 목록과 지도는 같은 초안 상태에서 함께 만들어 담기·삭제·핀 변경 때 한 번에 갱신된다.
- * 편집한 초안은 바뀔 때마다 sessionStorage에 다시 써서 새로고침·다음 화면에서도 이어진다.
+ * 편집한 초안은 바뀔 때마다 초안 저장소에 다시 써서 새로고침·다음 화면에서도 이어진다.
+ * 브라우저 저장소에 쓰지 못하면 화면의 편집 내용은 그대로 두고, 새로 고치면 사라질 수 있다고 원인과 함께 알린다.
  *
  * '동선 만들기'는 generateItinerary(F-05 계산 + F-04 핀 포함 확인)를 부른다.
  * - 담은 장소가 없으면 누를 수 없다. 계산 중에는 다시 누르거나 담기·삭제·핀 변경을 할 수 없다.
  * - 성공하면 결과 초안을 초안 저장소에 쓰고 S3(/trip/review)로 간다. S3는 저장소의 이 초안을 보여준다.
  * - 실패하면 담은 목록과 핀을 그대로 두고 오류와 다시 시도 방법을 보여준다.
+ *   결과를 초안 저장소에 쓰지 못한 경우도 실패로 보고 S3로 넘어가지 않는다(S3가 이전 초안을 보여주지 않게).
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -31,7 +33,9 @@ type GenerateState =
   | { status: "pending" }
   /** 성공해서 S3로 이동하는 중 */
   | { status: "leaving" }
-  | { status: "error"; code: ScheduleErrorCode; message: string };
+  | { status: "error"; code: ScheduleErrorCode; message: string }
+  /** 동선은 만들었지만 결과를 초안 저장소에 쓰지 못함 */
+  | { status: "storage-error"; message: string };
 
 const ERROR_TITLE: Partial<Record<ScheduleErrorCode, string>> = {
   NO_FEASIBLE_ROUTE: "조건에 맞는 동선을 만들지 못했습니다.",
@@ -46,6 +50,8 @@ const ERROR_ACTION: Partial<Record<ScheduleErrorCode, string>> = {
 export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft }) {
   const [draft, setDraft] = useState(initialDraft);
   const [generate, setGenerate] = useState<GenerateState>({ status: "idle" });
+  /** 편집 내용을 초안 저장소에 쓰지 못한 이유 */
+  const [editStorageError, setEditStorageError] = useState<string | null>(null);
   const router = useRouter();
   // 상태 갱신 전에 연달아 눌러도 한 번만 요청한다.
   const inFlight = useRef(false);
@@ -64,9 +70,12 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
   function update(next: TripDraft) {
     if (busy || next === draft) return; // 계산 중 편집 금지, 중복 담기·없는 장소 삭제는 변경 없음
     setDraft(next);
-    saveCurrentDraft(next);
+    const saved = saveCurrentDraft(next);
+    setEditStorageError(
+      saved.ok ? null : `바꾼 장소 목록을 이 탭에 기록하지 못해 새로 고치면 사라질 수 있어요. ${saved.message}`,
+    );
     // 목록이 바뀌면 이전 실패 안내는 더 이상 맞지 않는다.
-    if (generate.status === "error") setGenerate({ status: "idle" });
+    if (generate.status === "error" || generate.status === "storage-error") setGenerate({ status: "idle" });
   }
 
   async function handleGenerate() {
@@ -84,7 +93,17 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
 
     if (result.ok) {
       // 실제 결과 초안을 화면 사이 초안 저장소에 두고 S3에서 연다. 이동하는 동안에도 버튼과 편집을 막아 둔다.
-      saveCurrentDraft(result.draft);
+      const saved = saveCurrentDraft(result.draft);
+      if (!saved.ok) {
+        // 담은 목록·핀(draft)은 그대로 두고, 다시 누를 수 있게 한다.
+        inFlight.current = false;
+        setGenerate({
+          status: "storage-error",
+          message: `동선을 만들었지만 일정 확인으로 넘기지 못했어요. ${saved.message}`,
+        });
+        return;
+      }
+      setEditStorageError(null);
       setGenerate({ status: "leaving" });
       router.push(TRIP_REVIEW_PATH);
       return;
@@ -121,6 +140,17 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
       </Link>
 
       <section className="bottom-bar" aria-label="동선 만들기" aria-live="polite">
+        {editStorageError && generate.status !== "storage-error" && (
+          <div className="bottom-bar-error" role="alert">
+            <p>{editStorageError}</p>
+          </div>
+        )}
+        {generate.status === "storage-error" && (
+          <div className="bottom-bar-error" role="alert">
+            <p>{generate.message}</p>
+            <p>담은 장소와 핀은 그대로 두었습니다.</p>
+          </div>
+        )}
         {generate.status === "error" && (
           <div className="bottom-bar-error" role="alert">
             <p>
@@ -149,7 +179,7 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
             ? "동선을 만드는 중…"
             : generate.status === "leaving"
               ? "일정 화면으로 이동하는 중…"
-              : generate.status === "error"
+              : generate.status === "error" || generate.status === "storage-error"
                 ? "다시 시도"
                 : `동선 만들기 (${listed.length}곳)`}
         </button>

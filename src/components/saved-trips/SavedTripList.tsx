@@ -7,13 +7,15 @@
  * - 저장 값이 깨져 읽지 못했으면 빈 목록 안내 대신 읽지 못했다고 알린다(저장이 사라진 것처럼 보이지 않게).
  * - 카드를 고르면 저장본을 새 편집 초안으로 만들어(loadSavedTrip) 초안 저장소에 쓰고 S3로 간다.
  *   S3는 초안 저장소의 일정을 읽어 보여준다(@/components/trip/CurrentTrip).
+ *   초안 저장소에 쓰지 못하면 S3로 가지 않고(이전 초안이 열리지 않게) 원인을 알린 뒤 다시 고를 수 있게 한다.
+ * - 브라우저가 저장소를 막고 있어 목록을 읽지 못하면 새로 고치라는 안내 대신 원인과 고치는 방법을 알린다.
  */
 "use client";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { saveCurrentDraft } from "@/lib/draft-store";
+import { classifyStorageError, saveCurrentDraft, storageFailureMessage } from "@/lib/draft-store";
 import { listSavedTrips, loadSavedTrip } from "@/lib/saved-trips/list-saved-trips";
 import { NEW_TRIP_PATH, TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength } from "@/lib/trip";
@@ -32,7 +34,7 @@ function formatSavedAt(savedAt: IsoTimestamp): string {
 
 type ListState =
   | { status: "loading" }
-  | { status: "error" }
+  | { status: "error"; message: string }
   | { status: "ready"; cards: SavedTripCard[]; unreadable: boolean };
 
 export function SavedTripList() {
@@ -47,7 +49,17 @@ export function SavedTripList() {
     let cancelled = false;
     listSavedTrips()
       .then(({ cards, unreadable }) => !cancelled && setState({ status: "ready", cards, unreadable }))
-      .catch(() => !cancelled && setState({ status: "error" }));
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const reason = classifyStorageError(error);
+        setState({
+          status: "error",
+          message:
+            reason === "unknown"
+              ? "저장한 일정을 불러오지 못했어요. 페이지를 새로 고쳐 다시 시도해 주세요."
+              : `저장한 일정을 불러오지 못했어요. ${storageFailureMessage(reason, "localStorage")}`,
+        });
+      });
     return () => {
       cancelled = true;
     };
@@ -60,12 +72,16 @@ export function SavedTripList() {
     setOpenError(null);
     const draft = await loadSavedTrip(tripId).catch(() => null);
     if (draft) {
-      saveCurrentDraft(draft);
-      // 이동하는 동안에도 다른 카드를 막아 둔다.
-      router.push(TRIP_REVIEW_PATH);
-      return;
+      const written = saveCurrentDraft(draft);
+      if (written.ok) {
+        // 이동하는 동안에도 다른 카드를 막아 둔다.
+        router.push(TRIP_REVIEW_PATH);
+        return;
+      }
+      setOpenError(`저장한 일정을 열지 못했어요. ${written.message}`);
+    } else {
+      setOpenError("저장한 일정을 열지 못했어요. 다시 시도해 주세요.");
     }
-    setOpenError("저장한 일정을 열지 못했어요. 다시 시도해 주세요.");
     opening.current = false;
     setOpeningId(null);
   }
@@ -81,7 +97,7 @@ export function SavedTripList() {
 
       {state.status === "error" && (
         <p className={styles.error} role="alert">
-          저장한 일정을 불러오지 못했어요. 페이지를 새로 고쳐 다시 시도해 주세요.
+          {state.message}
         </p>
       )}
 

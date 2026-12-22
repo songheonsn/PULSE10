@@ -6,10 +6,17 @@
  * 성공하면 saved_at·updated_at이 갱신된 초안을 돌려준다. 호출한 화면은 이 초안으로 편집을 이어 간다.
  */
 import type { ScheduleResult, TripDraft } from "@/types";
+import { classifyStorageError, storageFailureMessage } from "@/lib/draft-store";
 import { toIsoTimestamp } from "@/lib/trip-draft";
 import { savedTripStore, type SavedTripStore } from "./store";
 
 const SAVE_FAILED_MESSAGE = "일정을 저장하지 못했어요. 다시 시도해 주세요.";
+
+/** 저장 실패 문구. 브라우저 저장소가 막혔거나 공간이 부족하면 그 원인과 고치는 방법을 알린다. */
+function saveFailedMessage(error: unknown): string {
+  const reason = classifyStorageError(error);
+  return reason === "unknown" ? SAVE_FAILED_MESSAGE : `일정을 저장하지 못했어요. 이 화면의 일정과 이전에 저장한 일정은 그대로 있어요. ${storageFailureMessage(reason, "localStorage")}`;
+}
 
 /**
  * 저장할 초안의 연결이 맞는지 확인한다. 문제가 없으면 null.
@@ -42,16 +49,17 @@ export async function saveTrip(
 
   // 다른 시각 값과 같이 초 단위(…:00Z)로 맞춘다.
   const savedAt = toIsoTimestamp(now);
-  // 저장본은 현재 사용자 소유로 확정한다(목록·조회도 이 사용자 범위로만 한다).
-  const saved: TripDraft = structuredClone({
-    ...draft,
-    trip: { ...draft.trip, user_id: store.currentUserId(), saved_at: savedAt, updated_at: savedAt },
-  });
-
+  let saved: TripDraft;
   try {
+    // 저장본은 현재 사용자 소유로 확정한다(목록·조회도 이 사용자 범위로만 한다).
+    // 사용자 ID를 읽지 못하면(브라우저 저장소 차단) 예외 대신 SAVE_FAILED로 돌려준다.
+    saved = structuredClone({
+      ...draft,
+      trip: { ...draft.trip, user_id: store.currentUserId(), saved_at: savedAt, updated_at: savedAt },
+    });
     await store.put({ draft: saved, saved_at: savedAt });
-  } catch {
-    return { ok: false, code: "SAVE_FAILED", message: SAVE_FAILED_MESSAGE };
+  } catch (error) {
+    return { ok: false, code: "SAVE_FAILED", message: saveFailedMessage(error) };
   }
   return { ok: true, draft: saved };
 }
