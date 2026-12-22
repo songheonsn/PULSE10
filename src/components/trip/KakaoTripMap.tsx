@@ -11,8 +11,8 @@
  * 키(NEXT_PUBLIC_KAKAO_MAP_JS_KEY)가 없거나 SDK를 불러오지 못하면 기존 TripMap 좌표 배치도로 그린다.
  * 여행지(center)가 국내가 아니어도 좌표 배치도로 그린다. 해외는 카카오 지도 정보가 적고, Google 장소 데이터를
  * Google이 아닌 지도에 표시하는 것은 약관상 제한될 수 있다. 국내 판정은 장소 검색 제공자 선택과 같은 기준(isInSouthKorea)을 쓴다.
- * S3·S4·S6은 RegionTripMap을 거쳐 해외면 GoogleTripMap으로 그린다.
- * S2(F-03)의 PlaceMap은 아직 TripMap을 쓴다. 같은 props이므로 import만 바꾸면 이 지도로 옮길 수 있다.
+ * S2·S3·S4·S6은 RegionTripMap을 거쳐 해외면 GoogleTripMap으로 그린다.
+ * size="large"는 S2(F-03) '크게 보기' 대화상자의 세로가 긴 지도다. 대체 표시도 같은 크기의 좌표 배치도로 그린다.
  */
 "use client";
 
@@ -22,7 +22,7 @@ import type { MapMarker } from "@/lib/map";
 import { getKakaoMapKey, loadKakaoMaps, type KakaoMap, type KakaoMaps, type KakaoOverlay } from "@/lib/kakao-map-loader";
 import { isInSouthKorea } from "@/lib/places/region";
 import { pickVisibleLabels } from "@/lib/map-labels";
-import { TripMap } from "./TripMap";
+import { TripMap, type TripMapSize } from "./TripMap";
 
 interface KakaoTripMapProps {
   markers: MapMarker[];
@@ -33,6 +33,8 @@ interface KakaoTripMapProps {
   /** 화면 읽기 프로그램용 지도 제목. 예: "1일차 방문 순서 지도" */
   label: string;
   emptyMessage?: string;
+  /** 기본(default)은 목록 위 작은 지도, large는 크게 보기용 세로가 긴 지도 (TripMap과 같다) */
+  size?: TripMapSize;
 }
 
 /** 도시 전체가 보이는 확대 수준 (카카오 지도 level, 작을수록 확대) */
@@ -55,8 +57,9 @@ export function KakaoTripMap({
   showRoute = false,
   label,
   emptyMessage = "표시할 장소가 없어요.",
+  size = "default",
 }: KakaoTripMapProps) {
-  // 해외 여행지는 키가 없을 때처럼 SDK를 요청하지 않는다. S3·S4·S6의 해외 지도는 RegionTripMap이 GoogleTripMap으로 그린다.
+  // 해외 여행지는 키가 없을 때처럼 SDK를 요청하지 않는다. S2·S3·S4·S6의 해외 지도는 RegionTripMap이 GoogleTripMap으로 그린다.
   const appKey = isInSouthKorea(center) ? getKakaoMapKey() : "";
   const [maps, setMaps] = useState<KakaoMaps | null>(null);
   const [failed, setFailed] = useState(false);
@@ -190,7 +193,17 @@ export function KakaoTripMap({
   }, [maps, stableMarkers, showRoute, centerLat, centerLng]);
 
   if (status === "fallback") {
-    return <TripMap markers={markers} center={center} showRoute={showRoute} label={label} emptyMessage={emptyMessage} variant="fallback" />;
+    return (
+      <TripMap
+        markers={markers}
+        center={center}
+        showRoute={showRoute}
+        label={label}
+        emptyMessage={emptyMessage}
+        size={size}
+        variant="fallback"
+      />
+    );
   }
 
   return (
@@ -200,7 +213,7 @@ export function KakaoTripMap({
       </figcaption>
       {/* 캔버스는 숨기지 않는다. SDK의 확대·축소 버튼은 키보드 초점을 받으므로 화면 읽기 프로그램에도 보여야 한다.
           마커·연결선 정보는 figcaption에 있으니 마커 DOM만 숨긴다(createMarkerElement). */}
-      <div ref={containerRef} className="kakao-map-canvas" />
+      <div ref={containerRef} className={`kakao-map-canvas${size === "large" ? " is-large" : ""}`} />
       {status === "loading" && (
         <p className="kakao-map-status" aria-hidden="true">
           지도를 불러오는 중…
