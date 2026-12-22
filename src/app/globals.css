@@ -1032,3 +1032,20 @@ section h2 {
   font-size: 13px;
   color: var(--text-muted);
 }
+
+/* ---- S1 여행지 변경 확인 창 (F-01): 크기·배경은 .map-dialog를 그대로 쓴다 ---- */
+.confirm-dialog {
+  display: grid;
+  gap: 12px;
+}
+
+.confirm-dialog h2,
+.confirm-dialog p {
+  margin: 0;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

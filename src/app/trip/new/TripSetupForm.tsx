@@ -7,6 +7,11 @@
  * 고른 여행지의 좌표로 S2·S4 장소 검색 제공자가 정해진다(국내 카카오, 해외 Google).
  * 브라우저 저장소가 막혀 있거나 공간이 부족해 사용자 ID·초안을 기록하지 못하면 S2로 넘어가지 않고,
  * 입력을 그대로 둔 채 원인과 고치는 방법을 보여준다. 버튼은 다시 누를 수 있게 둔다.
+ *
+ * 다시 입력(baseDraft가 있음, S2 '← 여행 정보 다시 입력'): 지금 초안의 여행지·기간·인원을 채운다.
+ * - 같은 여행지에서 기간·인원만 바꾸면 여행 ID·담은 목록과 순서·핀을 그대로 둔다.
+ *   기간이 바뀌면 이전 동선과 장소 수 판단만 초안에서 비운다(planTripInfoChange). 내 일정의 저장본은 그대로다.
+ * - 여행지를 바꿔 담은 장소가 비워지면 먼저 확인 창으로 설명한다. 취소하면 초안을 바꾸지 않는다.
  */
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState, type FormEvent } from "react";
@@ -15,8 +20,14 @@ import { createCitySearchSession, resolveCity, searchCities, type CitySearchItem
 import { createLatestRequest } from "@/lib/latest-request";
 import { readDeviceUserId, saveCurrentDraft } from "@/lib/draft-store";
 import { formatTripLength, getDayCount } from "@/lib/trip";
-import { createTripDraft, validateTripInput, type TripInputErrors } from "@/lib/trip-draft";
-import type { CitySelection, TripInput } from "@/types";
+import {
+  createTripDraft,
+  planTripInfoChange,
+  validateTripInput,
+  type TripInfoChange,
+  type TripInputErrors,
+} from "@/lib/trip-draft";
+import type { CitySelection, TripDraft, TripInput } from "@/types";
 
 type Field = keyof TripInputErrors;
 
@@ -27,12 +38,18 @@ const FIELD_LABEL: Record<Field, string> = {
   party_size: "인원",
 };
 
-export default function TripSetupForm() {
+/** 여행지를 바꿔 담은 장소를 비우기 전에 확인받는 변경 */
+type PendingCityChange = Extract<TripInfoChange, { kind: "new-trip" }>;
+
+export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | null }) {
   const router = useRouter();
   const ids = useId();
+  const base = baseDraft?.trip ?? null;
 
-  const [cityQuery, setCityQuery] = useState("");
-  const [city, setCity] = useState<CitySelection | null>(null);
+  const [cityQuery, setCityQuery] = useState(base?.city_name ?? "");
+  const [city, setCity] = useState<CitySelection | null>(
+    base ? { name: base.city_name, lat: base.city_lat, lng: base.city_lng } : null,
+  );
   /** 고른 여행지의 구분용 설명 (예: 프랑스, 대한민국 강원특별자치도 강릉시) */
   const [cityDescription, setCityDescription] = useState("");
   /** Google 결과를 고른 뒤 좌표를 받는 중이거나 실패한 상태 */
@@ -42,14 +59,17 @@ export default function TripSetupForm() {
   const getSession = () => (sessionToken.current ??= createCitySearchSession());
   // 좌표 조회 요청 번호. 검색어를 바꾸거나 다른 여행지를 고르면 바뀌어, 늦게 온 이전 응답을 버린다.
   const [citySelection] = useState(createLatestRequest);
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [startDate, setStartDate] = useState(base?.start_date ?? "");
+  const [endDate, setEndDate] = useState(base?.end_date ?? "");
   // 빈 칸·0 입력도 그대로 받아 오류를 보여주기 위해 문자열로 둔다.
-  const [partyText, setPartyText] = useState("2");
+  const [partyText, setPartyText] = useState(base ? String(base.party_size) : "2");
   const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
   const [submitting, setSubmitting] = useState(false);
   /** 브라우저 저장소에 기록하지 못한 이유. 다시 누르면 지운다. */
   const [storageError, setStorageError] = useState<string | null>(null);
+  /** 여행지를 바꿔 담은 장소를 비우기 전 확인 창에 보여 줄 변경 */
+  const [pendingCityChange, setPendingCityChange] = useState<PendingCityChange | null>(null);
+  const confirmRef = useRef<HTMLDialogElement>(null);
 
   const partySize = partyText.trim() === "" ? Number.NaN : Number(partyText);
   const input: TripInput = { city, start_date: startDate, end_date: endDate, party_size: partySize };
@@ -102,11 +122,27 @@ export default function TripSetupForm() {
       setStorageError(`여행을 시작하지 못했어요. ${user.message} 입력한 내용은 그대로 두었어요.`);
       return;
     }
-    const result = createTripDraft(input, { userId: user.id });
-    if (!result.ok) return;
 
-    // 초안을 기록하지 못하면 S2에 이전 초안이 보이거나 빈 화면이 되므로 넘어가지 않는다.
-    const saved = saveCurrentDraft(result.draft);
+    if (!baseDraft) {
+      const result = createTripDraft(input, { userId: user.id });
+      if (result.ok) moveOn(result.draft);
+      return;
+    }
+
+    const change = planTripInfoChange(baseDraft, input, { userId: user.id });
+    if (change.kind === "invalid") return;
+    if (change.kind === "new-trip" && change.clearedPlaces > 0) {
+      // 담은 장소를 비우기 전에 설명한다. 취소하면 초안을 그대로 둔다.
+      setPendingCityChange(change);
+      confirmRef.current?.showModal();
+      return;
+    }
+    moveOn(change.draft);
+  }
+
+  /** 초안을 기록하고 S2로 간다. 기록하지 못하면 S2에 이전 초안이 보이거나 빈 화면이 되므로 넘어가지 않는다. */
+  function moveOn(draft: TripDraft) {
+    const saved = saveCurrentDraft(draft);
     if (!saved.ok) {
       setStorageError(`여행 정보를 장소 정하기로 넘기지 못했어요. ${saved.message} 입력한 내용은 그대로 두었어요.`);
       return;
@@ -115,7 +151,23 @@ export default function TripSetupForm() {
     router.push("/trip/places");
   }
 
+  function closeConfirm() {
+    confirmRef.current?.close();
+  }
+
+  function confirmCityChange() {
+    const change = pendingCityChange;
+    closeConfirm();
+    if (change) moveOn(change.draft);
+  }
+
   const dayCount = isValid ? getDayCount(startDate, endDate) : null;
+  // 다시 입력에서 같은 여행지의 기간을 바꾸면 만든 동선을 비운다는 것을 미리 알린다.
+  const routeWillClear =
+    baseDraft !== null &&
+    baseDraft.itinerary_items.length > 0 &&
+    isValid &&
+    (startDate !== baseDraft.trip.start_date || endDate !== baseDraft.trip.end_date);
 
   return (
     <form className="setup-form" onSubmit={handleSubmit} noValidate>
@@ -275,9 +327,45 @@ export default function TripSetupForm() {
           {storageError}
         </p>
       )}
+      {baseDraft && (
+        <p className="field-hint">
+          {routeWillClear
+            ? "기간이 바뀌어 만든 동선은 비워져요. 담은 장소와 핀은 그대로라 장소 정하기에서 동선을 다시 만들면 돼요."
+            : "여행지가 같으면 담은 장소와 핀은 그대로 두어요."}
+        </p>
+      )}
       <button type="submit" className="primary-button" disabled={!isValid || submitting}>
         다음: 장소 정하기
       </button>
+
+      <dialog
+        ref={confirmRef}
+        className="map-dialog"
+        aria-labelledby={`${ids}-confirm-title`}
+        aria-describedby={`${ids}-confirm-body`}
+        onClose={() => setPendingCityChange(null)}
+      >
+        {pendingCityChange && baseDraft && (
+          <div className="map-dialog-body confirm-dialog">
+            <h2 id={`${ids}-confirm-title`}>여행지를 바꿀까요?</h2>
+            <p id={`${ids}-confirm-body`}>
+              {baseDraft.trip.city_name}에 담은{" "}
+              {pendingCityChange.clearedPins > 0
+                ? `장소 ${pendingCityChange.clearedPlaces}곳과 핀 ${pendingCityChange.clearedPins}개가`
+                : `장소 ${pendingCityChange.clearedPlaces}곳이`}{" "}
+              비워지고 {pendingCityChange.draft.trip.city_name} 새 여행으로 시작해요. 내 일정에 저장한 일정은 그대로예요.
+            </p>
+            <div className="confirm-actions">
+              <button type="button" className="remove-button" onClick={closeConfirm} autoFocus>
+                취소
+              </button>
+              <button type="button" className="secondary-button" onClick={confirmCityChange}>
+                여행지 바꾸기
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
     </form>
   );
 }
