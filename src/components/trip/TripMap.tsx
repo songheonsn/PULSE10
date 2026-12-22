@@ -8,7 +8,7 @@
  * - size="large"는 세로가 긴 배치도로 그린다(S2 F-03 '지도 크게 보기').
  */
 import type { LatLng } from "@/types";
-import { projectToViewport, type MapMarker } from "@/lib/map";
+import { coordinateLayoutCaption, projectToViewport, type CoordinateLayoutVariant, type MapMarker } from "@/lib/map";
 
 interface TripMapProps {
   markers: MapMarker[];
@@ -22,14 +22,8 @@ interface TripMapProps {
   /** 기본(default)은 목록 위 작은 지도, large는 크게 보기용 세로가 긴 지도 */
   size?: "default" | "large";
   /** fallback이면 지도를 불러오지 못해 대신 그린다는 안내를 붙인다(S3·S4·S6). */
-  variant?: "layout" | "fallback";
+  variant?: CoordinateLayoutVariant;
 }
-
-/** 지금 보이는 것이 무엇인지 알리는 설명. 실제 지도가 아니므로 거리·방향만 참고하게 한다. */
-const CAPTION = {
-  layout: "장소 위치를 거리 비율대로 점으로 나타냈어요(위쪽이 북쪽). 도로와 지명은 표시하지 않아요.",
-  fallback: "지도를 불러오지 못해 장소 위치만 거리 비율대로 나타냈어요(위쪽이 북쪽).",
-} as const;
 
 const VIEWPORTS = {
   default: { width: 360, height: 220, paddingX: 64, paddingY: 32 },
@@ -47,6 +41,7 @@ export function TripMap({
   variant = "layout",
 }: TripMapProps) {
   const viewport = VIEWPORTS[size];
+  const caption = coordinateLayoutCaption(variant, markers.length);
   const points = projectToViewport(markers, center, viewport);
   const routeText = markers
     .map((m) => `${m.label} ${m.name}${m.pinned ? "(핀)" : ""}${m.dashed ? "(새로 추가)" : ""}`)
@@ -95,7 +90,7 @@ export function TripMap({
           </text>
         )}
       </svg>
-      <figcaption className="trip-map-caption">{CAPTION[variant]}</figcaption>
+      {caption && <figcaption className="trip-map-caption">{caption}</figcaption>}
     </figure>
   );
 }

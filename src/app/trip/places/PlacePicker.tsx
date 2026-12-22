@@ -157,7 +157,7 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
         ) : (
           <p className="generate-hint">
             매일 {trip.day_start_time}~{trip.day_end_time} 안에서 운영시간을 지켜 순서와 시간을 정해요. 핀 장소는 꼭 포함돼요.
-            {isDevelopmentTravelProvider && " 이동시간은 개발용 어림값입니다."}
+            {isDevelopmentTravelProvider && " 이동시간은 개발용 어림값이에요."}
           </p>
         )}
         <button
