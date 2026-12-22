@@ -23,7 +23,7 @@ import { ROUTING_UNAVAILABLE_MESSAGE } from "@/lib/itinerary/auto-itinerary";
 import { getListedMarkers } from "@/lib/map";
 import { generateItinerary } from "@/lib/rebuild/generate-itinerary";
 import { isDevelopmentTravelProvider } from "@/lib/routing/travel-leg";
-import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
+import { EDIT_TRIP_INFO_PATH, TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { getListedPlaces } from "@/lib/trip";
 import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
 import type { Place, ScheduleErrorCode, ScheduleResult, TripDraft, Uuid } from "@/types";
@@ -131,8 +131,9 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
         onTogglePin={(tripPlaceId: Uuid, pinned: boolean) => update(setPlacePinned(draft, tripPlaceId, pinned))}
         disabled={busy}
       />
+      {/* 같은 여행을 고치는 경로: S1이 지금 여행 정보를 채우고, 여행지가 같으면 담은 장소·핀을 그대로 둔다. */}
       <Link
-        href="/trip/new"
+        href={EDIT_TRIP_INFO_PATH}
         aria-disabled={busy || undefined}
         onClick={(event) => busy && event.preventDefault()}
       >

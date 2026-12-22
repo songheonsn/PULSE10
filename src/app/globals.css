@@ -9,6 +9,8 @@
   --pin: #e11d48; /* 핀 마커·핀 배지 */
   --banner-bg: #fff7e6;
   --banner-text: #8a5300;
+  --destructive: #e40016; /* 삭제 확인·비우기 (design.md destructive) */
+  --on-destructive: #ffffff;
 }
 
 * {
@@ -1031,4 +1033,56 @@ section h2 {
   display: block;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+/* ---- S1 여행지 변경 확인 창 (F-01): design.md 다이얼로그 [취소] [결과 동사] ---- */
+.confirm-dialog {
+  width: min(100vw - 32px, 400px);
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.confirm-dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.confirm-dialog-body {
+  display: grid;
+  gap: 12px;
+  padding: 20px 16px 16px;
+}
+
+.confirm-dialog-body h2,
+.confirm-dialog-body p {
+  margin: 0;
+}
+
+.confirm-dialog-body p {
+  word-break: keep-all;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.confirm-actions .outline-button,
+.destructive-button {
+  min-height: 44px;
+  padding: 8px 16px;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+/* 되돌릴 수 없이 비우는 행동 (design.md destructive) */
+.destructive-button {
+  color: var(--on-destructive);
+  background: var(--destructive);
+  border: 0;
 }
