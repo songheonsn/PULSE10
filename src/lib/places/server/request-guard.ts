@@ -66,7 +66,7 @@ export class RateLimiter {
 
 /**
  * 짧은 기간 응답 캐시. 같은 키로 진행 중인 요청이 있으면 새로 부르지 않고 그 결과를 함께 기다린다.
- * 실패한 결과는 캐시하지 않는다.
+ * 실패한 결과는 캐시하지 않는다. shouldStore가 false를 돌려준 결과도 기다리던 요청에는 넘기되 캐시에 남기지 않는다.
  */
 export class TtlCache<T> {
   private entries = new Map<string, { value: T; expiresAt: number }>();
@@ -81,7 +81,7 @@ export class TtlCache<T> {
     this.now = now;
   }
 
-  async getOrLoad(key: string, load: () => Promise<T>): Promise<T> {
+  async getOrLoad(key: string, load: () => Promise<T>, shouldStore: (value: T) => boolean = () => true): Promise<T> {
     const hit = this.entries.get(key);
     if (hit && hit.expiresAt > this.now()) return hit.value;
     if (hit) this.entries.delete(key);
@@ -91,6 +91,7 @@ export class TtlCache<T> {
 
     const promise = load()
       .then((value) => {
+        if (!shouldStore(value)) return value;
         if (this.entries.size >= this.maxEntries) {
           // 가장 오래 넣은 항목부터 버린다(Map은 넣은 순서를 유지한다).
           const oldest = this.entries.keys().next().value;

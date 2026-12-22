@@ -35,7 +35,7 @@ export function normalizeQuery(query: string): string {
 }
 
 const placeCache = new TtlCache<{ source: PlaceSearchSource; places: Place[] }>(CACHE_TTL_MS, 500);
-const cityCache = new TtlCache<CitySearchItem[]>(CACHE_TTL_MS, 300);
+const cityCache = new TtlCache<CitySearchOutcome>(CACHE_TTL_MS, 300);
 const cityResolveCache = new TtlCache<CitySelection>(60 * 60 * 1000, 300);
 
 /** 여행지 안에서 키워드로 장소를 찾는다. fetched_at은 지도 API를 실제로 조회한 시각이다(캐시면 그때 시각). */
@@ -62,7 +62,13 @@ function isKoreanSuggestion(item: CitySearchItem): boolean {
 /**
  * 국내외 여행지 후보. 카카오 지명(좌표 포함)을 먼저, Google 해외 도시를 뒤에 둔다.
  * 카카오가 국내 지명을 찾았으면 Google의 대한민국 결과는 겹치므로 뺀다(영문 'jeju'처럼 카카오가 못 찾으면 남긴다).
- * 한쪽만 실패하면 나머지 결과를 돌려주고, 둘 다 실패하면 오류를 낸다.
+ *
+ * 부분 실패 처리:
+ * - 키가 없어 건너뛴 제공자는 성공으로 세지 않는다. 설정된 제공자만 결과를 판단한다.
+ * - 설정된 제공자 중 하나가 실패해도 다른 쪽 후보가 있으면 그 후보를 돌려주되, 빠진 결과가 있으므로 캐시에 남기지 않는다.
+ *   (제공자가 회복한 뒤 같은 검색어를 다시 부르면 바로 전체 결과가 나온다.)
+ * - 실패한 제공자가 있고 보여 줄 후보가 하나도 없으면 오류(재시도 안내)를 낸다. 빈 목록으로 숨기지 않는다.
+ * - 설정된 제공자가 모두 정상이고 결과가 없을 때만 빈 목록을 돌려주고 캐시한다.
  */
 export async function searchCitiesOnServer(query: string, sessionToken: string | null): Promise<CitySearchItem[]> {
   if (isDevSearchMode()) return searchDevCities(query);
@@ -73,20 +79,56 @@ export async function searchCitiesOnServer(query: string, sessionToken: string |
     throw new SearchError("NOT_CONFIGURED", "여행지 검색이 설정되지 않았습니다. 서버의 KAKAO_REST_API_KEY·GOOGLE_MAPS_API_KEY를 확인해 주세요.");
   }
 
-  return cityCache.getOrLoad(normalizeQuery(query), async () => {
-    const [kakao, google] = await Promise.allSettled([
-      useKakao ? searchKakaoRegions(query) : Promise.resolve([]),
-      useGoogle ? searchGoogleCities(query, sessionToken) : Promise.resolve([]),
-    ]);
-    if (kakao.status === "rejected" && google.status === "rejected") throw kakao.reason;
-    for (const failed of [kakao, google]) {
-      if (failed.status === "rejected") console.warn("[city-search] 한쪽 제공자 실패:", describeError(failed.reason));
-    }
-    const domestic = kakao.status === "fulfilled" ? kakao.value : [];
-    const overseas = google.status === "fulfilled" ? google.value : [];
-    const merged = [...domestic, ...(domestic.length > 0 ? overseas.filter((item) => !isKoreanSuggestion(item)) : overseas)];
-    return merged.slice(0, 10);
-  });
+  const result = await cityCache.getOrLoad(
+    normalizeQuery(query),
+    async (): Promise<CitySearchOutcome> => {
+      const [kakao, google] = await Promise.all([
+        useKakao ? settle(searchKakaoRegions(query)) : SKIPPED,
+        useGoogle ? settle(searchGoogleCities(query, sessionToken)) : SKIPPED,
+      ]);
+      const failures = [kakao, google].filter((r): r is Failed => r.status === "failed");
+      for (const failed of failures) console.warn("[city-search] 제공자 실패:", describeError(failed.reason));
+
+      const domestic = kakao.status === "ok" ? kakao.value : [];
+      const overseas = google.status === "ok" ? google.value : [];
+      const merged = [...domestic, ...(domestic.length > 0 ? overseas.filter((item) => !isKoreanSuggestion(item)) : overseas)];
+      const items = merged.slice(0, 10);
+      if (failures.length > 0 && items.length === 0) return { items, complete: false, failure: failures[0].reason ?? new Error("unknown provider failure") };
+      return { items, complete: failures.length === 0 };
+    },
+    (outcome) => outcome.complete,
+  );
+  if (result.failure !== undefined) throw toRetryableError(result.failure);
+  return result.items;
+}
+
+type Settled<T> = { status: "ok"; value: T } | Failed | { status: "skipped" };
+type Failed = { status: "failed"; reason: unknown };
+const SKIPPED: Settled<never> = { status: "skipped" };
+
+interface CitySearchOutcome {
+  items: CitySearchItem[];
+  /** 설정된 제공자가 모두 정상 응답했을 때만 true. false면 캐시하지 않는다. */
+  complete: boolean;
+  /** 실패한 제공자가 있고 보여 줄 후보가 없을 때의 원인 */
+  failure?: unknown;
+}
+
+function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
+  return promise.then(
+    (value) => ({ status: "ok", value }),
+    (reason: unknown) => ({ status: "failed", reason }),
+  );
+}
+
+/** 제공자 실패를 기존 오류 규격(SearchFailure)으로 바꾼다. 호출 한도 초과는 그 안내를 그대로 쓴다. */
+function toRetryableError(reason: unknown): SearchError {
+  if (reason instanceof SearchError && reason.code === "RATE_LIMITED") return reason;
+  return new SearchError(
+    "PROVIDER_ERROR",
+    "여행지 검색 서비스가 잠시 응답하지 않습니다. 잠시 후 다시 검색해 주세요.",
+    describeError(reason),
+  );
 }
 
 /** Google 자동완성에서 고른 여행지의 좌표 */
