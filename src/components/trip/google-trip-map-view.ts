@@ -8,6 +8,8 @@
  *   좌표 투영이 가능해진 시점(draw)에도 계산해야 한다.
  * - 숨은 지도: S2 '크게 보기' 지도는 처음 연 뒤 대화상자를 닫아도 남아 있다(크기 0). 숨어 있는 동안에는 범위 맞추기와
  *   이름표 정리를 미루고, 다시 보여 크기가 생기면(ResizeObserver) 그때의 마커로 범위와 이름표를 맞춘다.
+ *   범위는 다음 프레임에 맞춘다. 크기 감시 콜백 시점에는 SDK가 새 크기를 아직 반영하지 않았을 수 있어, 바로 맞추면
+ *   크기 0 기준으로 확대 수준이 잡힐 수 있다.
  * - dispose: 마커·연결선·좌표 계산용 오버레이·idle 리스너·예약한 프레임·크기 감시를 모두 정리한다.
  *   키 거부(gm_authFailure)가 오면 좌표 배치도로 바뀌기 전에 스스로 즉시 정리한다.
  */
@@ -119,6 +121,16 @@ export function createGoogleTripMapView(
     if (frame !== null) frames.cancel(frame);
     frame = null;
   };
+  /** 크기가 바뀐 뒤 범위 다시 맞추기. 한 프레임 안의 여러 크기 변화는 한 번으로 모은다. */
+  let resizeFrame: number | null = null;
+  const scheduleResizeFit = () => {
+    if (disposed || resizeFrame !== null) return;
+    resizeFrame = frames.request(() => {
+      resizeFrame = null;
+      refit();
+      scheduleLayout();
+    });
+  };
 
   // 화면 좌표 계산용 빈 오버레이. 지도에 붙어 투영이 가능해지면 draw가 불린다.
   const projector = new maps.OverlayView();
@@ -132,10 +144,7 @@ export function createGoogleTripMapView(
   // Google 지도는 크기 변화를 스스로 반영한다. 범위와 이름표만 다시 맞춘다(숨었다가 다시 보일 때 포함).
   const observer =
     typeof ResizeObserver === "function"
-      ? new ResizeObserver(() => {
-          refit();
-          scheduleLayout();
-        })
+      ? new ResizeObserver(scheduleResizeFit)
       : null;
   observer?.observe(container);
 
@@ -213,6 +222,8 @@ export function createGoogleTripMapView(
       if (disposed) return;
       view.clearMarkers();
       disposed = true;
+      if (resizeFrame !== null) frames.cancel(resizeFrame);
+      resizeFrame = null;
       fit = () => {};
       unsubscribe();
       idleListener.remove();

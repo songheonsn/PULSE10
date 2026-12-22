@@ -465,8 +465,10 @@ describe("createGoogleTripMapView 숨었다가 다시 보이는 지도 (S2 크�
     assert.deepEqual(sdk.maps[0].fits, [{ bounds: 2 }], "숨은 지도는 범위를 맞추지 않는다");
     assert.deepEqual(hiddenNames(), [], "숨은 지도는 이름표를 정리하지 않는다");
 
-    // 다시 열기: 지금 마커로 범위와 이름표를 맞춘다.
+    // 다시 열기: SDK가 새 크기를 반영한 다음 프레임에, 지금 마커로 범위와 이름표를 맞춘다.
     setSize(430, 551);
+    assert.equal(sdk.maps[0].fits.length, 1, "크기 감시 콜백에서 바로 맞추지 않는다");
+    runFrames();
     assert.deepEqual(sdk.maps[0].fits.at(-1), { bounds: 2 });
     assert.equal(sdk.maps[0].fits.length, 2);
     runFrames();
@@ -479,15 +481,20 @@ describe("createGoogleTripMapView 숨었다가 다시 보이는 지도 (S2 크�
     draw(view, [marker(1, "A", 35.6, 139.6)]);
     assert.deepEqual(sdk.maps[0].fits, []);
     setSize(430, 551);
+    setSize(430, 552); // 한 프레임 안의 여러 크기 변화는 한 번만 맞춘다.
+    runFrames();
     assert.deepEqual(sdk.maps[0].fits, [{ zoom: 15 }, { center: [35.6, 139.6] }]);
   });
 
-  it("정리한 뒤에는 크기 감시를 멈추고 범위를 맞추지 않는다", async () => {
+  it("정리한 뒤에는 크기 감시와 예약한 맞추기를 멈춘다", async () => {
     Object.assign(container, { clientWidth: 430, clientHeight: 551 });
     const { view } = await createView();
     draw(view, [marker(1, "A", 35.6, 139.6)]);
     const before = sdk.maps[0].fits.length;
+    // 크기 변화로 맞추기를 예약한 직후 정리해도 예약한 맞추기는 실행되지 않는다.
+    setSize(431, 551);
     view.dispose();
+    runFrames();
     assert.equal(resized, null);
     assert.equal(sdk.maps[0].fits.length, before);
   });

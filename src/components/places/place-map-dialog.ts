@@ -27,11 +27,27 @@ export function openMapDialog(dialog: MapDialogElement | null, onOpened: () => v
 }
 
 /**
- * 대화상자 바깥(배경) 클릭인지. dialog 자체에는 padding이 없고 내용은 모두 .map-dialog-body 안에 있으므로,
- * target이 dialog인 클릭은 배경(::backdrop) 클릭뿐이다.
+ * 배경(::backdrop)을 눌러 닫기. dialog 자체에는 padding이 없고 내용은 모두 .map-dialog-body 안에 있으므로,
+ * target이 dialog인 포인터 이벤트는 배경에서 일어난 것뿐이다.
+ * 누른 곳과 뗀 곳이 다르면 click의 target은 둘의 공통 조상인 dialog가 된다. 그래서 지도를 끌다가 대화상자 밖에서
+ * 놓아도 click만 보면 배경 클릭처럼 보인다. 누를 때(pointerdown)와 클릭(click)이 모두 배경일 때만 닫는다.
  */
-export function isBackdropClick(target: EventTarget | null, dialog: EventTarget): boolean {
-  return target === dialog;
+export function createBackdropCloser(): {
+  onPointerDown(target: EventTarget | null, dialog: EventTarget): void;
+  /** 배경을 누르고 배경에서 뗀 클릭이면 true */
+  shouldClose(target: EventTarget | null, dialog: EventTarget): boolean;
+} {
+  let pressedOnBackdrop = false;
+  return {
+    onPointerDown(target, dialog) {
+      pressedOnBackdrop = target === dialog;
+    },
+    shouldClose(target, dialog) {
+      const close = pressedOnBackdrop && target === dialog;
+      pressedOnBackdrop = false;
+      return close;
+    },
+  };
 }
 
 /** 초점을 받을 수 있는 요소에서 쓰는 부분 */

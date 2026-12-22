@@ -12,7 +12,7 @@ import { useRef, useState } from "react";
 import { RegionTripMap } from "@/components/trip/RegionTripMap";
 import type { MapMarker } from "@/lib/map";
 import type { LatLng } from "@/types";
-import { isBackdropClick, openMapDialog, returnFocusToOpener } from "./place-map-dialog";
+import { createBackdropCloser, openMapDialog, returnFocusToOpener } from "./place-map-dialog";
 
 interface PlaceMapProps {
   markers: MapMarker[];
@@ -26,6 +26,7 @@ const EMPTY_MESSAGE = "장소를 담으면 지도에 번호로 표시됩니다."
 export function PlaceMap({ markers, center }: PlaceMapProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openButtonRef = useRef<HTMLButtonElement>(null);
+  const [backdropCloser] = useState(createBackdropCloser);
   /** 대화상자를 한 번이라도 열었는지. 연 뒤에야 큰 지도를 만든다. */
   const [dialogMapCreated, setDialogMapCreated] = useState(false);
 
@@ -51,8 +52,10 @@ export function PlaceMap({ markers, center }: PlaceMapProps) {
         aria-labelledby="map-dialog-title"
         // 닫기 버튼·Esc·배경 누르기 모두 close 이벤트로 모인다.
         onClose={() => returnFocusToOpener(openButtonRef.current)}
+        // 배경을 누르고 배경에서 뗐을 때만 닫는다. 지도를 끌다가 대화상자 밖에서 놓으면 닫지 않는다.
+        onPointerDown={(e) => backdropCloser.onPointerDown(e.target, e.currentTarget)}
         onClick={(e) => {
-          if (isBackdropClick(e.target, e.currentTarget)) e.currentTarget.close();
+          if (backdropCloser.shouldClose(e.target, e.currentTarget)) e.currentTarget.close();
         }}
       >
         <div className="map-dialog-body">
