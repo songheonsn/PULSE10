@@ -4,6 +4,8 @@
  * - 저장하는 동안 다시 누르지 못하게 막는다(중복 클릭 방지).
  * - 성공하면 저장된 초안(saved_at 포함)을 화면 사이 초안 저장소에 쓰고 S7로 이동한다.
  * - 실패하면 오류 문구를 돌려주고, 화면의 초안과 이전 저장본은 그대로 둔다.
+ * - 저장에 성공했지만 저장된 초안을 이 탭의 초안 저장소에 쓰지 못해도 저장 자체는 끝났으므로 S7로 간다.
+ *   (S7 카드는 저장본에서 그린다. 이 탭의 초안은 저장 전 그대로 남는다.)
  *
  * S3에서는 `const { save, pending, error } = useSaveTrip(draft)`로 같은 동작을 붙인다.
  */
@@ -29,6 +31,7 @@ export function useSaveTrip(draft: TripDraft) {
     setError(null);
     const result = await saveTrip(draft).catch(() => null);
     if (result?.ok) {
+      // 실패해도 저장본은 이미 기록됐다. 결과를 무시하고 S7로 간다.
       saveCurrentDraft(result.draft);
       // 이동하는 동안에도 버튼을 막아 둔다.
       router.push(SAVED_TRIPS_PATH);

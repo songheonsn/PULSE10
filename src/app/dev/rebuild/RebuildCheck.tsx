@@ -10,7 +10,7 @@
  */
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { DRAFT_KEY, parseDraft, saveCurrentDraft } from "@/lib/draft-store";
+import { readCurrentDraft, saveCurrentDraft } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
 import { generateItinerary, type GenerateItinerary } from "@/lib/rebuild/generate-itinerary";
 import {
@@ -181,7 +181,7 @@ export function RebuildCheck() {
 
   // S6에서 '다시 수정'으로 돌아오면 초안 저장소의 마지막 유효한 일정에서 시작한다. 없으면 부산 샘플.
   useEffect(() => {
-    const stored = parseDraft(sessionStorage.getItem(DRAFT_KEY));
+    const stored = readCurrentDraft();
     if (stored && stored.itinerary_items.length > 0) setState(createRebuildState(stored));
   }, []);
 
@@ -202,7 +202,13 @@ export function RebuildCheck() {
       return;
     }
     // 성공 결과만 초안 저장소에 쓴다. 실패하면 저장소의 마지막 유효한 일정을 그대로 둔다.
-    saveCurrentDraft(result.draft);
+    // 쓰지 못하면 S6에 이전 결과가 보이므로 이동하지 않는다(개발용 화면이라 콘솔에만 남긴다).
+    const saved = saveCurrentDraft(result.draft);
+    if (!saved.ok) {
+      console.warn(saved.message);
+      inFlight.current = false;
+      return;
+    }
     router.push(resultPath("rebuild"));
   }
 

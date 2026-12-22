@@ -4,29 +4,28 @@
  *   성공 결과, S7에서 연 저장 여행)이면 그 초안을 쓴다. 일정 항목 수로 판정하지 않는다. 동선을 만든 뒤
  *   S2에서 장소를 모두 빼면 항목이 0개가 되지만, 그 여행은 생성 전 여행이 아니다.
  * - 저장소에 초안이 없으면(주소로 바로 열었거나 새 탭) 새 여행 만들기(S1)·내 일정(S7)으로 안내한다.
+ * - 저장소를 읽지 못했거나(브라우저 차단) 초안이 손상됐으면 원인을 알리고 같은 두 곳으로 안내한다(DraftProblemNotice).
  * - S3·S4 모두 S1·S2에서 만든 여행이 아직 동선 생성 전이면 S2로 가는 안내를 보여준다.
  * - 샘플 일정은 쓰지 않는다. 사용자가 만든 여행으로 저장되거나 저장소의 초안을 덮어쓸 수 있기 때문이다.
  */
 "use client";
 
 import Link from "next/link";
-import { useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { TripDraft } from "@/types";
-import { DRAFT_KEY, parseDraft, subscribeCurrentDraft } from "@/lib/draft-store";
+import { getDraftSnapshot, getServerDraftSnapshot, subscribeCurrentDraft, type DraftSnapshot } from "@/lib/draft-store";
 import { isDevelopmentTravelProvider } from "@/lib/routing/travel-leg";
 import { NEW_TRIP_PATH, SAVED_TRIPS_PATH } from "@/lib/saved-trips/routes";
+import { DraftProblemNotice } from "./DraftProblemNotice";
 import { PlaceEditor } from "./PlaceEditor";
 import { TripReview } from "./TripReview";
 
-// 초안 저장소가 바뀌면(늦게 도착한 장소 수 판단 F-06 등) 다시 그린다.
-const subscribe = subscribeCurrentDraft;
-const readDraftRaw = () => sessionStorage.getItem(DRAFT_KEY);
-const readOnServer = () => undefined;
-
-/** 서버 렌더링 중에는 undefined(읽는 중). 브라우저에서는 저장소의 초안, 없으면 null. */
-function useCurrentTripDraft(): TripDraft | null | undefined {
-  const raw = useSyncExternalStore(subscribe, readDraftRaw, readOnServer);
-  return useMemo(() => (raw === undefined ? undefined : parseDraft(raw)), [raw]);
+/**
+ * 초안 저장소가 바뀌면(늦게 도착한 장소 수 판단 F-06 등) 다시 그린다.
+ * 서버 렌더링 중에는 null(읽는 중). 스냅샷은 저장소 원문이 같으면 같은 객체다.
+ */
+function useCurrentTripDraft(): DraftSnapshot | null {
+  return useSyncExternalStore(subscribeCurrentDraft, getDraftSnapshot, getServerDraftSnapshot);
 }
 
 function Loading() {
@@ -73,9 +72,11 @@ function UngeneratedNotice({ draft }: { draft: TripDraft }) {
 
 /** S3 일정 확인: 현재 일정을 TripReview에 넘긴다. */
 export function CurrentTripReview({ editPlacesHref, editOrderHref }: { editPlacesHref: string; editOrderHref: string }) {
-  const draft = useCurrentTripDraft();
-  if (draft === undefined) return <Loading />;
-  if (draft === null) return <NoTripNotice />;
+  const snapshot = useCurrentTripDraft();
+  if (snapshot === null) return <Loading />;
+  if (snapshot.status === "empty") return <NoTripNotice />;
+  if (snapshot.status !== "ready") return <DraftProblemNotice problem={snapshot} />;
+  const { draft } = snapshot;
   if (!draft.trip.last_routed_at) return <UngeneratedNotice draft={draft} />;
   return (
     <>
@@ -95,9 +96,11 @@ export function CurrentTripReview({ editPlacesHref, editOrderHref }: { editPlace
 
 /** S4 장소 추가·삭제: S3에서 보던 현재 일정에서 편집을 시작한다. */
 export function CurrentPlaceEditor({ backHref }: { backHref: string }) {
-  const draft = useCurrentTripDraft();
-  if (draft === undefined) return <Loading />;
-  if (draft === null) return <NoTripNotice />;
+  const snapshot = useCurrentTripDraft();
+  if (snapshot === null) return <Loading />;
+  if (snapshot.status === "empty") return <NoTripNotice />;
+  if (snapshot.status !== "ready") return <DraftProblemNotice problem={snapshot} />;
+  const { draft } = snapshot;
   if (!draft.trip.last_routed_at) return <UngeneratedNotice draft={draft} />;
   return <PlaceEditor key={draft.trip.id} draft={draft} backHref={backHref} />;
 }

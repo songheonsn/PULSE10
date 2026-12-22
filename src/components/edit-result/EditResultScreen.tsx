@@ -16,12 +16,12 @@
 import Link from "next/link";
 import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { PlaceCountBanner } from "@/components/trip/PlaceCountBanner";
-import { subscribeCurrentDraft } from "@/lib/draft-store";
+import { getDraftSnapshot, getServerDraftSnapshot, subscribeCurrentDraft } from "@/lib/draft-store";
+import { DraftProblemNotice } from "@/components/trip/DraftProblemNotice";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
 import { KakaoTripMap } from "@/components/trip/KakaoTripMap";
-import { DRAFT_KEY, parseDraft } from "@/lib/draft-store";
 import { getDayMarkers } from "@/lib/map";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
 import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
@@ -29,17 +29,11 @@ import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlace
 import type { TripDraft } from "@/types";
 import styles from "./EditResult.module.css";
 
-// 초안 저장소가 바뀌면(늦게 도착한 장소 수 판단 F-06 등) 다시 그린다.
-const subscribe = subscribeCurrentDraft;
-const readDraftRaw = () => sessionStorage.getItem(DRAFT_KEY);
-const readOnServer = () => undefined;
-
 export function EditResultScreen({ source }: { source: EditSource | null }) {
-  // 서버 렌더링 중에는 undefined(읽는 중), 브라우저에서는 문자열 또는 null(없음)
-  const raw = useSyncExternalStore(subscribe, readDraftRaw, readOnServer);
-  const draft = useMemo(() => (raw === undefined ? null : parseDraft(raw)), [raw]);
+  // 초안 저장소가 바뀌면(늦게 도착한 장소 수 판단 F-06 등) 다시 그린다. 서버 렌더링 중에는 null(읽는 중).
+  const snapshot = useSyncExternalStore(subscribeCurrentDraft, getDraftSnapshot, getServerDraftSnapshot);
 
-  if (raw === undefined) {
+  if (snapshot === null) {
     return (
       <main className="page">
         <p className="muted">결과를 불러오는 중…</p>
@@ -47,6 +41,11 @@ export function EditResultScreen({ source }: { source: EditSource | null }) {
     );
   }
 
+  if (snapshot.status === "unavailable" || snapshot.status === "invalid") {
+    return <DraftProblemNotice problem={snapshot} />;
+  }
+
+  const draft = snapshot.status === "ready" ? snapshot.draft : null;
   if (!draft || draft.itinerary_items.length === 0) {
     return (
       <main className="page">

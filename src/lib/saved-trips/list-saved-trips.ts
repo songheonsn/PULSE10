@@ -6,9 +6,11 @@
  * - loadSavedTrip: 저장본 하나를 새 편집 초안으로 돌려준다. S7은 이 초안을 초안 저장소에 쓰고 S3로 간다.
  *
  * 둘 다 마지막 저장에 성공한 내용만 읽는다(편집 중인 초안은 저장 전까지 목록을 바꾸지 않는다).
- * 형태가 맞지 않는 저장본은 목록과 조회에서 뺀다.
+ * 형태가 맞지 않는 저장본은 목록과 조회에서 뺀다. 화면 사이 초안과 같은 형식 검사(isTripDraft)를 써서,
+ * 날짜·필드가 깨진 저장본을 S3에 열어 화면이 깨지지 않게 한다.
  */
 import type { SavedTripCard, TripDraft, Uuid } from "@/types";
+import { isTripDraft } from "@/lib/draft-store";
 import { getDayCount } from "@/lib/trip";
 import { findSaveProblem } from "./save-trip";
 import { savedTripStore, type SavedTripRecord, type SavedTripStore } from "./store";
@@ -16,7 +18,7 @@ import { savedTripStore, type SavedTripRecord, type SavedTripStore } from "./sto
 function isUsableRecord(record: unknown): record is SavedTripRecord {
   if (!record || typeof record !== "object") return false;
   const { draft, saved_at } = record as Partial<SavedTripRecord>;
-  return Boolean(draft) && typeof draft === "object" && typeof saved_at === "string" && !findSaveProblem(draft!);
+  return typeof saved_at === "string" && isTripDraft(draft) && !findSaveProblem(draft);
 }
 
 export function toSavedTripCard({ draft, saved_at }: SavedTripRecord): SavedTripCard {
