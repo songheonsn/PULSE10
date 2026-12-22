@@ -4,18 +4,15 @@ import { coordinateLayoutCaption, projectToViewport } from "./map";
 
 const VIEWPORT = { width: 360, height: 220, paddingX: 64, paddingY: 32 };
 
-describe("좌표 배치도 설명 (S2, 지도 대체 표시)", () => {
-  test("개발 중 표현 없이 지금 표시 방식을 알린다", () => {
-    const layout = coordinateLayoutCaption("layout", 3);
-    const fallback = coordinateLayoutCaption("fallback", 3);
-    assert.match(layout ?? "", /거리 비율.*위쪽이 북쪽.*도로와 지명은 표시하지 않아요/);
-    assert.match(fallback ?? "", /지도를 불러오지 못해/);
-    for (const caption of [layout, fallback]) assert.doesNotMatch(caption ?? "", /연동|개발|임시|배치도/);
+describe("좌표 배치도 설명 (S2·S3·S4·S6 지도 대체 표시)", () => {
+  test("개발 중 표현 없이 지도를 불러오지 못한 사실과 지금 표시 방식을 알린다", () => {
+    const caption = coordinateLayoutCaption(3);
+    assert.match(caption, /지도를 불러오지 못해.*거리 비율.*위쪽이 북쪽/);
+    assert.doesNotMatch(caption, /연동|개발|임시|배치도/);
   });
 
-  test("마커가 없으면 위치 설명을 빼고, 대체 표시는 지도를 불러오지 못했다는 사실만 알린다", () => {
-    assert.equal(coordinateLayoutCaption("layout", 0), null);
-    assert.equal(coordinateLayoutCaption("fallback", 0), "지도를 불러오지 못했어요.");
+  test("마커가 없으면 위치 설명을 빼고 지도를 불러오지 못했다는 사실만 알린다", () => {
+    assert.equal(coordinateLayoutCaption(0), "지도를 불러오지 못했어요.");
   });
 
   test("설명대로 위쪽이 북쪽이고 동서·남북 거리 비율을 유지한다", () => {

@@ -275,7 +275,7 @@ section h2 {
   color: var(--accent);
 }
 
-/* 번호 마커 좌표 배치도 (S2, 그리고 S3·S4·S6에서 지도를 불러오지 못했을 때) */
+/* 번호 마커 좌표 배치도 (S2·S3·S4·S6에서 지도를 불러오지 못했을 때) */
 .trip-map {
   margin: 0 0 14px;
 }
@@ -955,7 +955,8 @@ section h2 {
   margin: 0;
 }
 
-.place-map .trip-map {
+/* 목록 위 지도 (카카오·Google 지도, 대체 좌표 배치도 모두 figure) */
+.place-map > figure {
   margin-top: 8px;
 }
 
@@ -991,6 +992,12 @@ section h2 {
 
 /* 세로 화면에서도 지도가 대화상자 높이 안에 들어오게 한다. */
 .map-dialog .trip-map svg {
+  max-height: calc(100dvh - 140px);
+}
+
+/* S2 '크게 보기'(F-03)의 카카오 지도. 좌표 배치도(360×520)와 같은 비율 */
+.kakao-map-canvas.is-large {
+  aspect-ratio: 360 / 520;
   max-height: calc(100dvh - 140px);
 }
 

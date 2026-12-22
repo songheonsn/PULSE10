@@ -1,5 +1,5 @@
 /**
- * Google 지도 마커·연결선·이름표 수명 주기 (F-08 S3, F-11 S4, F-15 S6 해외 지도). `npm test`
+ * Google 지도 마커·연결선·이름표 수명 주기 (F-03 S2, F-08 S3, F-11 S4, F-15 S6 해외 지도). `npm test`
  * 모의 SDK는 실제 SDK처럼 오버레이를 비동기로 붙이고(onAdd → draw), idle은 테스트가 직접 보낸다.
  */
 import assert from "node:assert/strict";
@@ -418,5 +418,84 @@ describe("createGoogleTripMapView 날짜별 순번·연결선 (F-08·F-15)", () 
     draw(view, [marker(1, "A", 35.6, 139.6)], true);
     assert.deepEqual(sdk.maps[0].fits.slice(-2), [{ zoom: 15 }, { center: [35.6, 139.6] }]);
     assert.equal(activePolylines().length, 0);
+  });
+});
+
+describe("createGoogleTripMapView 숨었다가 다시 보이는 지도 (S2 크게 보기, F-03)", () => {
+  /** 크기 감시 콜백. 실제 ResizeObserver처럼 크기가 바뀔 때 테스트가 직접 부른다. */
+  let resized: (() => void) | null;
+  /** 대화상자를 열고 닫는 것처럼 지도 상자 크기를 바꾸고 크기 감시를 알린다. */
+  const setSize = (width: number, height: number) => {
+    Object.assign(container, { clientWidth: width, clientHeight: height });
+    resized?.();
+  };
+
+  beforeEach(() => {
+    resized = null;
+    Object.assign(globalThis, {
+      ResizeObserver: class {
+        constructor(callback: () => void) {
+          resized = callback;
+        }
+        observe() {}
+        disconnect() {
+          resized = null;
+        }
+      },
+    });
+  });
+  afterEach(() => {
+    delete (globalThis as Record<string, unknown>).ResizeObserver;
+  });
+
+  it("닫혀 있는(크기 0) 동안 바뀐 마커는 다시 열 때 그 마커로 범위와 이름표를 맞춘다", async () => {
+    Object.assign(container, { clientWidth: 430, clientHeight: 551 });
+    const { view } = await createView();
+    draw(view, [marker(1, "A", 35.6, 139.6), marker(2, "B", 35.7, 139.8)]);
+    flushSdk();
+    runFrames();
+    assert.deepEqual(sdk.maps[0].fits, [{ bounds: 2 }]);
+
+    // 닫기: 크기 0. 범위를 맞추지 않는다.
+    setSize(0, 0);
+    // 닫혀 있는 동안 목록에서 장소를 지우고 담는다(겹치는 두 곳).
+    draw(view, CLOSE);
+    flushSdk();
+    runFrames();
+    assert.deepEqual(sdk.maps[0].fits, [{ bounds: 2 }], "숨은 지도는 범위를 맞추지 않는다");
+    assert.deepEqual(hiddenNames(), [], "숨은 지도는 이름표를 정리하지 않는다");
+
+    // 다시 열기: SDK가 새 크기를 반영한 다음 프레임에, 지금 마커로 범위와 이름표를 맞춘다.
+    setSize(430, 551);
+    assert.equal(sdk.maps[0].fits.length, 1, "크기 감시 콜백에서 바로 맞추지 않는다");
+    runFrames();
+    assert.deepEqual(sdk.maps[0].fits.at(-1), { bounds: 2 });
+    assert.equal(sdk.maps[0].fits.length, 2);
+    runFrames();
+    assert.deepEqual(hiddenNames(), ["나카미세"]);
+  });
+
+  it("숨은 상자에서 처음 만든 지도도 보이면 범위를 맞춘다", async () => {
+    Object.assign(container, { clientWidth: 0, clientHeight: 0 });
+    const { view } = await createView();
+    draw(view, [marker(1, "A", 35.6, 139.6)]);
+    assert.deepEqual(sdk.maps[0].fits, []);
+    setSize(430, 551);
+    setSize(430, 552); // 한 프레임 안의 여러 크기 변화는 한 번만 맞춘다.
+    runFrames();
+    assert.deepEqual(sdk.maps[0].fits, [{ zoom: 15 }, { center: [35.6, 139.6] }]);
+  });
+
+  it("정리한 뒤에는 크기 감시와 예약한 맞추기를 멈춘다", async () => {
+    Object.assign(container, { clientWidth: 430, clientHeight: 551 });
+    const { view } = await createView();
+    draw(view, [marker(1, "A", 35.6, 139.6)]);
+    const before = sdk.maps[0].fits.length;
+    // 크기 변화로 맞추기를 예약한 직후 정리해도 예약한 맞추기는 실행되지 않는다.
+    setSize(431, 551);
+    view.dispose();
+    runFrames();
+    assert.equal(resized, null);
+    assert.equal(sdk.maps[0].fits.length, before);
   });
 });
