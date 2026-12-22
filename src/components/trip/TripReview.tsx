@@ -5,7 +5,8 @@
  * 날짜 탭(DayTabs)과 타임라인(DayTimeline)은 S6에서도 같은 방식으로 재사용한다.
  * 제목 줄에서 S4 '장소 추가·삭제'와 S5 '순서·시간 수정'으로 가고, 화면 아래 '저장'은 S6과 같은
  * 저장 동작(useSaveTrip, F-16)을 써서 성공하면 S7 내 일정으로 간다.
- * 선택한 날짜(selectedDayNo) 하나로 타임라인과 지도(TripMap)를 함께 바꾼다.
+ * 선택한 날짜(selectedDayNo) 하나로 타임라인과 지도를 함께 바꾼다. 지도는 S6과 같은 카카오 지도(KakaoTripMap)이고,
+ * 키가 없거나 불러오지 못했거나 해외 여행지면 좌표 배치도(TripMap)로 그린다.
  */
 "use client";
 
@@ -18,7 +19,7 @@ import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlace
 import { DayTabs, dayPanelId, dayTabId } from "./DayTabs";
 import { DayTimeline } from "./DayTimeline";
 import { PlaceCountBanner } from "./PlaceCountBanner";
-import { TripMap } from "./TripMap";
+import { KakaoTripMap } from "./KakaoTripMap";
 
 interface TripReviewProps {
   draft: TripDraft;
@@ -80,7 +81,7 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
       {unscheduled.length > 0 && (
         <p className="empty" role="status">
           일정에 넣지 못한 장소 {unscheduled.length}곳: {unscheduled.map(({ place }) => place.name).join(", ")}.
-          핀이 아닌 장소는 하루 시간 안에 들어가지 않으면 빠질 수 있습니다.
+          핀이 아닌 장소는 하루 시간 안에 들어가지 않으면 빠질 수 있어요.
         </p>
       )}
 
@@ -100,14 +101,21 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
           >
             {/* 빈 날은 지도를 그리지 않는다. 같은 안내를 DayTimeline이 보여 주므로 두 번 나오지 않게 한다. */}
             {selectedDay.entries.length > 0 && (
-              <TripMap
+              <KakaoTripMap
                 markers={getDayMarkers(selectedDay)}
                 center={{ lat: trip.city_lat, lng: trip.city_lng }}
                 showRoute
                 label={`${selectedDay.day_no}일차 방문 순서 지도`}
               />
             )}
-            <DayTimeline day={selectedDay} />
+            <DayTimeline
+              day={selectedDay}
+              emptyAction={
+                <Link href={editPlacesHref} className="small-button">
+                  장소 추가·삭제
+                </Link>
+              }
+            />
           </div>
         </section>
       )}

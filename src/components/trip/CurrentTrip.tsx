@@ -56,7 +56,7 @@ function UngeneratedNotice({ draft }: { draft: TripDraft }) {
     <main className="page">
       <div className="notice" role="status">
         <p>
-          {draft.trip.city_name} 여행은 아직 동선을 만들지 않았습니다. 장소 정하기에서 장소를 담고 &apos;동선 만들기&apos;를
+          {draft.trip.city_name} 여행은 아직 동선을 만들지 않았어요. 장소 정하기에서 장소를 담고 &apos;동선 만들기&apos;를
           눌러 주세요.
         </p>
         <Link href="/trip/places" className="primary-button">

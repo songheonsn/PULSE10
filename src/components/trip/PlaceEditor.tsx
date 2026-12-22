@@ -11,7 +11,8 @@
  * 성공하면 결과를 초안 저장소(@/lib/draft-store)에 쓰고 S6 수정 결과 확인(/trip/result?from=rebuild)으로 간다.
  * S6의 '다시 수정'은 이 화면으로 돌아오고, 저장소의 결과에서 이어서 편집한다.
  * 다시 짜지 않은 변경은 저장하지 않으므로, S3로 돌아가기 전에 안내하고 확인을 받는다.
- * 담은 장소 지도(F-11)는 목록과 같은 list_no 번호 마커로 그리고, '새로 추가'는 점선 마커로 구분한다.
+ * 담은 장소 지도(F-11)는 S3·S6과 같은 카카오 지도(KakaoTripMap)에 목록과 같은 list_no 번호 마커로 그리고,
+ * '새로 추가'는 점선 마커로 구분한다. 키가 없거나 해외 여행지면 좌표 배치도(TripMap)로 그린다.
  * 핀을 바꾸면(F-10) 지도 마커 색도 함께 바뀐다(getListedMarkers가 is_pinned를 읽음).
  */
 "use client";
@@ -33,7 +34,7 @@ import {
 import { getListedPlaces, isNewlyAdded } from "@/lib/trip";
 import { getListedMarkers } from "@/lib/map";
 import { PlaceSearch } from "@/components/places/PlaceSearch";
-import { TripMap } from "./TripMap";
+import { KakaoTripMap } from "./KakaoTripMap";
 
 /**
  * 두 초안의 담은 장소가 같은지. 같은 장소들이 같은 핀 상태로 담겨 있으면 같다고 본다.
@@ -136,7 +137,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
     }
     if (
       unsaved &&
-      !window.confirm("동선을 다시 짜지 않은 변경은 일정에 반영되지 않습니다. 변경을 버리고 일정 확인으로 돌아갈까요?")
+      !window.confirm("동선을 다시 짜지 않은 변경은 일정에 반영되지 않아요. 변경을 버리고 일정 확인으로 돌아갈까요?")
     ) {
       event.preventDefault();
     }
@@ -152,7 +153,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
         <h1 className="editor-title">{trip.city_name} 장소 편집</h1>
         {unsaved && (
           <p className="unsaved-note" role="status">
-            아직 동선을 다시 짜지 않은 변경이 있습니다. &apos;동선 다시 짜기&apos;에 성공해야 일정에 반영됩니다.
+            아직 동선을 다시 짜지 않은 변경이 있어요. &apos;동선 다시 짜기&apos;에 성공해야 일정에 반영돼요.
           </p>
         )}
       </header>
@@ -171,16 +172,16 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
         </p>
         {listed.length > 0 && (
           <>
-            <TripMap
+            <KakaoTripMap
               markers={markers}
               center={{ lat: trip.city_lat, lng: trip.city_lng }}
               label="담은 장소 지도"
             />
-            <p className="list-hint">핀을 켠 장소는 동선을 다시 짤 때 꼭 포함됩니다. 날짜·순서·시각은 바뀔 수 있어요.</p>
+            <p className="list-hint">핀을 켠 장소는 동선을 다시 짤 때 꼭 들어가요. 날짜·순서·시각은 바뀔 수 있어요.</p>
           </>
         )}
         {listed.length === 0 ? (
-          <p className="empty">담은 장소가 없습니다. 위에서 장소를 검색해 담아 주세요.</p>
+          <p className="empty">담은 장소가 없어요. 위에서 장소를 검색해 담아 주세요.</p>
         ) : (
           <ol className="place-list">
             {listed.map(({ tripPlace, place }) => {
@@ -230,7 +231,8 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
       <section className="rebuild-bar" aria-live="polite">
         {rebuild.error && (
           <p className="rebuild-error" role="alert">
-            동선을 다시 짜지 못했습니다. 편집한 목록은 그대로 두었습니다. ({rebuild.error.code})
+            {/* 실패 코드는 화면에 쓰지 않는다(docs/design.md "문구 금지"). 이유와 다음 행동은 message에 들어 있다. */}
+            동선을 다시 짜지 못했어요. 편집한 목록은 그대로 두었어요.
             <br />
             {rebuild.error.message}
           </p>
