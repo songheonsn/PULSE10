@@ -1,10 +1,10 @@
 /**
  * S3 일정 확인 (F-07 날짜 탭·타임라인, F-08 지도). 공통 타입 TripDraft 하나를 입력으로 받는다.
- * 지금은 부산 샘플을 넣고, F-05 연동 후에는 generateItinerary 성공 결과의 draft를 그대로 넘긴다.
  *
  * 날짜 탭(DayTabs)과 타임라인(DayTimeline)은 S6에서도 같은 방식으로 재사용한다.
  * 제목 줄에서 S4 '장소 추가·삭제'와 S5 '순서·시간 수정'으로 가고, 화면 아래 '저장'은 S6과 같은
- * 저장 동작(useSaveTrip, F-16)을 써서 성공하면 S7 내 일정으로 간다.
+ * 저장 동작(useSaveTrip, F-16)을 써서 성공하면 S7 내 일정으로 간다. '← 처음으로'는 첫 화면(/)으로 가며, 초안은 그대로 남아
+ * 첫 화면에서 이어서 볼 수 있다.
  * 선택한 날짜(selectedDayNo) 하나로 타임라인과 지도를 함께 바꾼다. 지도는 S6과 같은 카카오 지도(KakaoTripMap)이고,
  * 키가 없거나 불러오지 못했거나 해외 여행지면 좌표 배치도(TripMap)로 그린다.
  */
@@ -15,6 +15,7 @@ import { useId, useMemo, useState } from "react";
 import type { TripDraft } from "@/types";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { getDayMarkers } from "@/lib/map";
+import { HOME_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
 import { DayTabs, dayPanelId, dayTabId } from "./DayTabs";
 import { DayTimeline } from "./DayTimeline";
@@ -47,6 +48,14 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
   return (
     <main className="page">
       <header className="trip-header">
+        <Link
+          href={HOME_PATH}
+          className="back-link"
+          aria-disabled={saving || undefined}
+          onClick={(event) => saving && event.preventDefault()}
+        >
+          ← 처음으로
+        </Link>
         {/*
           여행 전체를 편집하는 버튼은 제목 줄 오른쪽에 둔다(날짜 탭 위에 두면 그날만 편집하는 버튼처럼 보인다).
           저장(F-16)은 화면 아래 고정 버튼으로 둔다.

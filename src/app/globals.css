@@ -741,6 +741,30 @@ section h2 {
   cursor: not-allowed;
 }
 
+/* 주 버튼 아래에 두는 보조 이동 버튼 (첫 화면, 여행 없음 안내) */
+.outline-button {
+  display: block;
+  min-height: 48px;
+  padding: 12px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+/* 첫 화면 소개 문장이 단어 중간에서 줄바꿈되지 않게 한다. */
+.home-title {
+  word-break: keep-all;
+}
+
+.home-actions {
+  display: grid;
+  gap: 12px;
+}
+
 .notice {
   display: grid;
   gap: 12px;

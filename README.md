@@ -16,7 +16,8 @@
 
 - 새 패키지는 `npm install <패키지>`로 추가하고, 바뀐 `package.json`과 `package-lock.json`을 함께 커밋합니다.
 - `node_modules/`, `.next/` 같은 생성물과 `.env*` 파일은 `.gitignore`로 Git에서 제외합니다. 비밀 키는 커밋하지 않습니다.
-- 첫 화면은 API 키 없이 [부산 샘플](docs/examples/busan-trip.json)의 `generated.draft`를 표시합니다.
+- 첫 화면(`/`)에서 새 여행 만들기(S1)나 내 일정(S7)으로 들어갑니다. S3 일정 확인은 `/trip/review`입니다.
+- API 키 없이 [부산 샘플](docs/examples/busan-trip.json)로 화면을 맞춰 볼 때는 개발용 확인 화면 `/dev/rebuild`에서 [동선 다시 짜기]를 누릅니다(`TRAVEL_TIME_PROVIDER=dev` 필요).
 - 여행지·장소 검색(F-01·F-02)은 `.env.local`의 `KAKAO_REST_API_KEY`(국내), `GOOGLE_MAPS_API_KEY`(해외, Places API (New))를 서버에서만 씁니다. 키 없이 화면을 맞춰 볼 때는 `PLACE_SEARCH_PROVIDER=dev`를 명시하면 개발용 고정 목록을 쓰고 화면에 '개발용 데이터'로 표시합니다([.env.example](.env.example) 참고).
 
 ### 코드 위치

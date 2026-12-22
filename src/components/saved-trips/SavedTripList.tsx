@@ -15,12 +15,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { saveCurrentDraft } from "@/lib/draft-store";
 import { listSavedTrips, loadSavedTrip } from "@/lib/saved-trips/list-saved-trips";
-import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
+import { NEW_TRIP_PATH, TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength } from "@/lib/trip";
 import type { IsoTimestamp, SavedTripCard, Uuid } from "@/types";
 import styles from "./SavedTrips.module.css";
 
-const NEW_TRIP_PATH = "/trip/new";
 const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"];
 
 /** 저장 시각은 이 기기의 시각으로 "12.13 (일) 14:05" 형태로 보여준다. */
