@@ -45,7 +45,7 @@ export async function readSearchResponse<T extends { ok: true }>(response: Respo
   }
   if (body && body.ok) return body;
   if (body && body.ok === false) throw new PlaceSearchError(body.code, body.message);
-  throw new PlaceSearchError("PROVIDER_ERROR", `검색 서버 응답을 읽지 못했습니다. (HTTP ${response.status})`);
+  throw new PlaceSearchError("PROVIDER_ERROR", "검색 결과를 받지 못했어요. 잠시 후 다시 검색해 주세요.");
 }
 
 async function request(query: string, city: CitySelection): Promise<PlaceSearchResult> {

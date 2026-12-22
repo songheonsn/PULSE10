@@ -29,6 +29,23 @@ export function jsonFailure(code: SearchErrorCode, message: string, headers: Rec
 }
 
 /**
+ * 검색 중 실패(SearchError)를 응답에 보낼 문구로 바꾼다. 코드는 그대로 둔다.
+ * 키 설정·제공자 실패의 원문은 제공자 이름·HTTP 상태·환경 변수명을 담을 수 있어 서버 로그에만 남긴다.
+ * 입력 오류(BAD_REQUEST)와 출처 차단은 이 서버가 정한 문구라 그대로 보낸다.
+ */
+export function publicSearchMessage(error: SearchError): string {
+  switch (error.code) {
+    case "NOT_CONFIGURED":
+    case "PROVIDER_ERROR":
+      return "검색 서비스가 잠시 응답하지 않아요. 잠시 후 다시 검색해 주세요.";
+    case "RATE_LIMITED":
+      return "검색 요청이 잠시 몰렸어요. 잠시 후 다시 검색해 주세요.";
+    default:
+      return error.message;
+  }
+}
+
+/**
  * 라우트 본문을 감싼다. 다른 사이트 요청과 한도를 넘은 요청은 지도 API를 부르기 전에 막는다.
  * 예상하지 못한 오류는 서버 로그에만 자세히 남기고 화면에는 일반 문구를 보낸다.
  */
@@ -50,7 +67,7 @@ export async function handleSearchRequest(
     return await run();
   } catch (error) {
     console.warn(`[${label}]`, describeError(error));
-    if (error instanceof SearchError) return jsonFailure(error.code, error.message);
+    if (error instanceof SearchError) return jsonFailure(error.code, publicSearchMessage(error));
     return jsonFailure("PROVIDER_ERROR", "검색 중 오류가 났습니다. 잠시 후 다시 시도해 주세요.");
   }
 }

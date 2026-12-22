@@ -41,6 +41,25 @@ const QUOTA_MESSAGE: Record<QuotaApi, string> = {
 const quotaLimit = (limits: TravelConfig["limits"], quota: QuotaApi) =>
   quota === "kakao_transit" ? limits.kakaoTransitDaily : limits.kakaoWalkDaily;
 
+/** 이 서버가 직접 정한 한도 안내. 응답에 그대로 보내도 되는 문구다. */
+const OWN_LIMIT_MESSAGES: ReadonlySet<string> = new Set([LIMIT_MESSAGE, ...Object.values(QUOTA_MESSAGE)]);
+
+/** 키 설정·제공자 응답 문제처럼 사용자가 고칠 수 없는 실패의 응답 문구 */
+const UNAVAILABLE_MESSAGE = "이동시간을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.";
+
+/**
+ * 조회 중 실패(TravelServiceError)를 응답에 보낼 문구로 바꾼다. 코드는 그대로 둔다.
+ * 원문은 제공자 이름·HTTP 상태·제공자 오류 코드·환경 변수명을 담을 수 있어 서버 로그에만 남긴다.
+ */
+export function publicFailureMessage(error: TravelServiceError): string {
+  if (error.code === "RATE_LIMITED") {
+    return OWN_LIMIT_MESSAGES.has(error.message)
+      ? error.message
+      : "이동시간 조회가 잠시 몰렸어요. 잠시 후 다시 시도해 주세요.";
+  }
+  return UNAVAILABLE_MESSAGE;
+}
+
 export function failure(code: TravelErrorCode, message: string, headers: Record<string, string> = {}): Response {
   const body: TravelLegsFailure = { ok: false, code, message };
   return Response.json(body, { status: STATUS[code], headers: { ...NO_STORE, ...headers } });
@@ -182,12 +201,11 @@ export async function handleTravelLegs(request: Request, deps: TravelHandlerDeps
     return Response.json(body, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof TravelServiceError) {
-      if (error.code === "PROVIDER_ERROR" || error.code === "NOT_CONFIGURED") {
-        console.warn("[travel-legs]", error.code, error.message);
-      }
-      return failure(error.code, error.message);
+      // 운영자가 원인(키 이름·제공자 응답)을 알 수 있게 원문은 서버 로그에 남긴다.
+      if (!OWN_LIMIT_MESSAGES.has(error.message)) console.warn("[travel-legs]", error.code, error.message);
+      return failure(error.code, publicFailureMessage(error));
     }
     console.warn("[travel-legs] 예상하지 못한 오류", error instanceof Error ? error.message : error);
-    return failure("PROVIDER_ERROR", "이동시간을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+    return failure("PROVIDER_ERROR", UNAVAILABLE_MESSAGE);
   }
 }

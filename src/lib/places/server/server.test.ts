@@ -213,6 +213,22 @@ describe("여행지 검색", () => {
       assert.doesNotMatch(JSON.stringify(body), /test-google-key|unavailable/, "키·원본 응답은 화면에 보내지 않는다");
     });
 
+    it("라우트 응답: 키가 없으면 NOT_CONFIGURED(503)이지만 환경 변수명·제공자 이름은 응답에 넣지 않는다", async (t) => {
+      const warn = t.mock.method(console, "warn", () => {});
+      delete process.env.KAKAO_REST_API_KEY;
+      const response = await handleSearchRequest(
+        new Request("http://localhost:3000/api/places/search?q=해운대", { headers: { host: "localhost:3000" } }),
+        new RateLimiter({ windowMs: 60_000, perClient: 100, total: 100 }),
+        "test",
+        async () => Response.json({ ok: true, places: await searchPlacesOnServer("키 없음-라우트", BUSAN) }),
+      );
+      assert.equal(response.status, 503);
+      const body = await response.json();
+      assert.equal(body.code, "NOT_CONFIGURED");
+      assert.doesNotMatch(body.message, /KAKAO_REST_API_KEY|GOOGLE_MAPS_API_KEY|환경 변수|카카오|Google|HTTP/);
+      assert.match(warn.mock.calls.map((c) => c.arguments.join(" ")).join("\n"), /KAKAO_REST_API_KEY/, "원인은 서버 로그에 남긴다");
+    });
+
     it("Google 실패 + 카카오 후보 있음: 카카오 후보를 보여 주되 캐시하지 않고, 회복 후 전체 결과", async () => {
       let googleDown = true;
       const kakaoBusan = { documents: [{ address_name: "부산", address_type: "REGION", x: "129.075", y: "35.1797", address: {} }] };

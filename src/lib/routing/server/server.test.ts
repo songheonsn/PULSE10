@@ -393,6 +393,8 @@ describe("국내 대중교통 (카카오맵)", () => {
       assert.equal(got, httpStatus);
       assert.equal(!body.ok && body.code, code);
       assert.ok(!(!body.ok && body.message.includes("test-kakao")), "키 값은 메시지에 넣지 않는다");
+      // 응답 문구에는 제공자 이름·HTTP 상태·제공자 오류 코드를 넣지 않는다(코드로만 구분).
+      assert.doesNotMatch(!body.ok ? body.message : "", /카카오|kakao|HTTP|\d{3}|-\d+|msg/i);
       assert.equal(upstream.log.requests["/v1/directions"], undefined);
       assert.equal(upstream.log.requests["/v1/destinations/directions"], undefined);
     });
@@ -766,20 +768,24 @@ describe("병렬 조회 실패 시 남은 호출 중단", () => {
 describe("키·오류·사용량 제한", () => {
   const base: TravelLegsRequest = { points: busanPoints, pairs: [[0, 1]], departure: "2026-12-21T11:00", quality: "plan" };
 
-  test("카카오 키가 없으면 503 NOT_CONFIGURED", async () => {
+  test("카카오 키가 없으면 503 NOT_CONFIGURED, 키 이름은 서버 로그에만 남긴다", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
     const { status, body } = await call(base, { config: readTravelConfig({ GOOGLE_MAPS_API_KEY: "g" }) });
     assert.equal(status, 503);
     assert.equal(!body.ok && body.code, "NOT_CONFIGURED");
-    assert.match(!body.ok ? body.message : "", /KAKAO_REST_API_KEY/);
+    assert.doesNotMatch(!body.ok ? body.message : "", /KAKAO_REST_API_KEY|환경 변수/);
+    assert.match(warn.mock.calls.map((c) => c.arguments.join(" ")).join("\n"), /KAKAO_REST_API_KEY/);
   });
 
-  test("Google 키가 없으면 해외 요청은 503", async () => {
+  test("Google 키가 없으면 해외 요청은 503, 키 이름은 서버 로그에만 남긴다", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
     const { status, body } = await call(
       { ...base, points: [PARIS, near(PARIS, 0.05, 0)] },
       { config: readTravelConfig({ KAKAO_REST_API_KEY: "k" }) },
     );
     assert.equal(status, 503);
-    assert.match(!body.ok ? body.message : "", /GOOGLE_MAPS_API_KEY/);
+    assert.doesNotMatch(!body.ok ? body.message : "", /GOOGLE_MAPS_API_KEY|환경 변수/);
+    assert.match(warn.mock.calls.map((c) => c.arguments.join(" ")).join("\n"), /GOOGLE_MAPS_API_KEY/);
   });
 
   test("Google 잘못된 키(HTTP 400, reason API_KEY_INVALID)는 키 설정 문제(NOT_CONFIGURED)로 알린다", () => {

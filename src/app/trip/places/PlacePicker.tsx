@@ -37,16 +37,6 @@ type GenerateState =
   /** 동선은 만들었지만 결과를 초안 저장소에 쓰지 못함 */
   | { status: "storage-error"; message: string };
 
-const ERROR_TITLE: Partial<Record<ScheduleErrorCode, string>> = {
-  NO_FEASIBLE_ROUTE: "조건에 맞는 동선을 만들지 못했습니다.",
-  ROUTING_UNAVAILABLE: "이동 정보를 불러오지 못했습니다.",
-};
-
-const ERROR_ACTION: Partial<Record<ScheduleErrorCode, string>> = {
-  NO_FEASIBLE_ROUTE: "핀을 줄이거나 장소를 바꾼 뒤 다시 만들어 주세요.",
-  ROUTING_UNAVAILABLE: "잠시 후 '다시 시도'를 눌러 주세요.",
-};
-
 export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft }) {
   const [draft, setDraft] = useState(initialDraft);
   const [generate, setGenerate] = useState<GenerateState>({ status: "idle" });
@@ -153,12 +143,13 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
           </div>
         )}
         {generate.status === "error" && (
+          // 실패 코드는 화면에 쓰지 않는다(docs/design.md "문구 금지"). 이유와 다시 시도 방법은 message에 한 번만 들어 있다.
+          // NO_FEASIBLE_ROUTE는 담은 목록(핀·장소)을 바꾸라고, ROUTING_UNAVAILABLE은 잠시 후 다시 시도하라고 안내한다.
           <div className="bottom-bar-error" role="alert">
             <p>
-              <strong>{ERROR_TITLE[generate.code] ?? "동선을 만들지 못했습니다."}</strong> ({generate.code})
+              <strong>동선을 만들지 못했어요.</strong> {generate.message}
             </p>
-            <p>{generate.message}</p>
-            <p>담은 장소와 핀은 그대로 두었습니다. {ERROR_ACTION[generate.code] ?? "다시 시도해 주세요."}</p>
+            <p>담은 장소와 핀은 그대로 두었어요.</p>
           </div>
         )}
         {listed.length === 0 ? (

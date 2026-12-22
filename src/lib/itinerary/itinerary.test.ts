@@ -171,14 +171,14 @@ describe("실패 시 보존", () => {
     [
       "카카오맵 대중교통 권한 없음(403, code -3)",
       { failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 403, body: { code: -3, msg: "disabled" } } } },
-      /카카오맵 키로 길찾기\(대중교통·도보\)를 조회할 수 없어요\(code -3\)/,
+      /이동 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요./,
     ],
     [
       "카카오맵 대중교통 호출 한도(400, code -10)",
       { failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 400, body: { code: -10, msg: "API limit has been exceeded." } } } },
-      /카카오맵 길찾기 호출 한도를 넘었어요\(code -10\)/,
+      /이동시간 조회가 잠시 몰렸어요. 잠시 후 다시 시도해 주세요./,
     ],
-    ["API 키 누락", { config: testConfig({ kakaoKey: null }) }, /KAKAO_REST_API_KEY/],
+    ["API 키 누락", { config: testConfig({ kakaoKey: null }) }, /이동 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요./],
     ["사용량 한도", { config: testConfig({}, { TRAVEL_TIME_DAILY_UNITS: "2" }) }, /사용량 한도/],
     ["대중교통 하루 상한", { config: testConfig({}, { TRAVEL_TIME_KAKAO_TRANSIT_DAILY: "3" }) }, /대중교통 이동시간 조회 횟수를 모두 썼어요/],
   ] as const) {
@@ -188,6 +188,8 @@ describe("실패 시 보존", () => {
       const result = await computeAutoItinerary(input, deps);
       assert.equal(!result.ok && result.code, "ROUTING_UNAVAILABLE");
       assert.match(!result.ok ? result.message : "", pattern);
+      // 화면 문구에는 오류 코드·제공자 원문·환경 변수명을 넣지 않는다(docs/design.md 문구 금지).
+      assert.doesNotMatch(!result.ok ? result.message : "", /[A-Z][A-Z_]{4,}|code|HTTP|카카오|Google|\(/);
       assert.deepEqual(input, snapshot);
     });
   }
