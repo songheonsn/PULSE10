@@ -139,7 +139,7 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
         {generate.status === "storage-error" && (
           <div className="bottom-bar-error" role="alert">
             <p>{generate.message}</p>
-            <p>담은 장소와 핀은 그대로 두었습니다.</p>
+            <p>담은 장소와 핀은 그대로 두었어요.</p>
           </div>
         )}
         {generate.status === "error" && (

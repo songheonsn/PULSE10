@@ -4,9 +4,9 @@
  */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { SearchError } from "./providers";
+import { CITY_COORDINATES_MISSING_MESSAGE, SearchError } from "./providers";
 import { isCrossSiteRequest, RateLimiter, TtlCache } from "./request-guard";
-import { handleSearchRequest } from "./route-helpers";
+import { handleSearchRequest, publicSearchMessage } from "./route-helpers";
 import { searchCitiesOnServer, searchPlacesOnServer } from "./search-service";
 
 const BUSAN = { name: "부산", lat: 35.1796, lng: 129.0756 };
@@ -227,6 +227,15 @@ describe("여행지 검색", () => {
       assert.equal(body.code, "NOT_CONFIGURED");
       assert.doesNotMatch(body.message, /KAKAO_REST_API_KEY|GOOGLE_MAPS_API_KEY|환경 변수|카카오|Google|HTTP/);
       assert.match(warn.mock.calls.map((c) => c.arguments.join(" ")).join("\n"), /KAKAO_REST_API_KEY/, "원인은 서버 로그에 남긴다");
+    });
+
+    it("응답 문구: 제공자 실패는 고정 문구, 여행지 좌표 없음은 다른 여행지를 고르라는 안내를 그대로 보낸다", () => {
+      assert.equal(publicSearchMessage(new SearchError("PROVIDER_ERROR", CITY_COORDINATES_MISSING_MESSAGE)), CITY_COORDINATES_MISSING_MESSAGE);
+      assert.match(CITY_COORDINATES_MISSING_MESSAGE, /다른 여행지를 골라 주세요/);
+      const raw = publicSearchMessage(new SearchError("PROVIDER_ERROR", "Google 여행지 검색에 실패했습니다. (HTTP 500)"));
+      assert.doesNotMatch(raw, /Google|HTTP|500/);
+      assert.doesNotMatch(publicSearchMessage(new SearchError("RATE_LIMITED", "카카오 호출 한도를 넘었습니다.")), /카카오/);
+      assert.equal(publicSearchMessage(new SearchError("BAD_REQUEST", "검색어를 1~50자로 입력해 주세요.")), "검색어를 1~50자로 입력해 주세요.");
     });
 
     it("Google 실패 + 카카오 후보 있음: 카카오 후보를 보여 주되 캐시하지 않고, 회복 후 전체 결과", async () => {

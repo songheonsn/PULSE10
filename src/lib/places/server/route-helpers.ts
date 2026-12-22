@@ -4,7 +4,7 @@
  */
 import "server-only";
 import type { SearchErrorCode, SearchFailure } from "../types";
-import { SearchError } from "./providers";
+import { CITY_COORDINATES_MISSING_MESSAGE, SearchError } from "./providers";
 import { clientIp, trustedProxyHopsFromEnv } from "@/lib/server/client-ip";
 import { isCrossSiteRequest, RateLimiter } from "./request-guard";
 import { describeError } from "./search-service";
@@ -28,12 +28,16 @@ export function jsonFailure(code: SearchErrorCode, message: string, headers: Rec
   return Response.json(body, { status: STATUS[code], headers: { ...NO_STORE, ...headers } });
 }
 
+/** 제공자 실패여도 이 서버가 직접 정해 다음 행동이 다른 안내 */
+const PUBLIC_MESSAGES: ReadonlySet<string> = new Set([CITY_COORDINATES_MISSING_MESSAGE]);
+
 /**
  * 검색 중 실패(SearchError)를 응답에 보낼 문구로 바꾼다. 코드는 그대로 둔다.
  * 키 설정·제공자 실패의 원문은 제공자 이름·HTTP 상태·환경 변수명을 담을 수 있어 서버 로그에만 남긴다.
- * 입력 오류(BAD_REQUEST)와 출처 차단은 이 서버가 정한 문구라 그대로 보낸다.
+ * 입력 오류(BAD_REQUEST)와 출처 차단, 이 서버가 정한 안내(PUBLIC_MESSAGES)는 그대로 보낸다.
  */
 export function publicSearchMessage(error: SearchError): string {
+  if (PUBLIC_MESSAGES.has(error.message)) return error.message;
   switch (error.code) {
     case "NOT_CONFIGURED":
     case "PROVIDER_ERROR":

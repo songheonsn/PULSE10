@@ -97,10 +97,12 @@ export type CoordinateLayoutVariant = "layout" | "fallback";
 
 /**
  * 좌표 배치도 아래 설명. 실제 지도가 아니므로 지금 보이는 방식(거리 비율, 위쪽이 북쪽, 도로·지명 없음)을 알린다.
- * 마커가 없으면 빈 상태 안내와 어긋나지 않게 기본 표시에서는 설명을 붙이지 않는다(대체 표시는 그 사실을 계속 알린다).
+ * 마커가 없으면 빈 상태 안내와 어긋나지 않게 위치 설명을 빼고, 대체 표시는 지도를 불러오지 못했다는 사실만 알린다.
  */
 export function coordinateLayoutCaption(variant: CoordinateLayoutVariant, markerCount: number): string | null {
-  if (variant === "fallback") return "지도를 불러오지 못해 장소 위치만 거리 비율대로 나타냈어요(위쪽이 북쪽).";
+  if (variant === "fallback") {
+    return markerCount === 0 ? "지도를 불러오지 못했어요." : "지도를 불러오지 못해 장소 위치만 거리 비율대로 나타냈어요(위쪽이 북쪽).";
+  }
   if (markerCount === 0) return null;
   return "장소 위치를 거리 비율대로 점으로 나타냈어요(위쪽이 북쪽). 도로와 지명은 표시하지 않아요.";
 }

@@ -13,9 +13,9 @@ describe("좌표 배치도 설명 (S2, 지도 대체 표시)", () => {
     for (const caption of [layout, fallback]) assert.doesNotMatch(caption ?? "", /연동|개발|임시|배치도/);
   });
 
-  test("마커가 없으면 기본 표시는 설명을 붙이지 않고, 대체 표시는 계속 알린다", () => {
+  test("마커가 없으면 위치 설명을 빼고, 대체 표시는 지도를 불러오지 못했다는 사실만 알린다", () => {
     assert.equal(coordinateLayoutCaption("layout", 0), null);
-    assert.ok(coordinateLayoutCaption("fallback", 0));
+    assert.equal(coordinateLayoutCaption("fallback", 0), "지도를 불러오지 못했어요.");
   });
 
   test("설명대로 위쪽이 북쪽이고 동서·남북 거리 비율을 유지한다", () => {
