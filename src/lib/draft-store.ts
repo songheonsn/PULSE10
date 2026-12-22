@@ -29,18 +29,33 @@ export interface StorageFailure {
 
 export type StorageWriteResult = { ok: true } | ({ ok: false } & StorageFailure);
 
-export const STORAGE_FAILURE_MESSAGE: Record<StorageFailureReason, string> = {
-  blocked:
-    "브라우저가 이 사이트의 데이터 저장을 막고 있어요. 브라우저 설정에서 이 사이트의 쿠키와 사이트 데이터를 허용한 뒤 다시 시도해 주세요.",
-  quota: "브라우저 저장 공간이 부족해요. 쓰지 않는 탭을 닫아 공간을 확보한 뒤 다시 시도해 주세요.",
-  unknown: "브라우저 저장소를 쓰지 못했어요. 잠시 후 다시 시도해 주세요.",
+/**
+ * sessionStorage: 이 탭의 편집 중인 초안. 탭마다 공간이 따로라 새 탭에서는 다시 쓸 수 있다.
+ * localStorage: 사용자 ID·내 일정 저장본. 이 사이트 전체가 공간 하나를 같이 쓴다(다른 탭을 닫아도 늘지 않는다).
+ */
+export type StorageKind = "sessionStorage" | "localStorage";
+
+const BLOCKED_MESSAGE =
+  "브라우저가 이 사이트의 데이터 저장을 막고 있어요. 브라우저 설정에서 이 사이트의 쿠키와 사이트 데이터를 허용한 뒤 다시 시도해 주세요.";
+const UNKNOWN_MESSAGE = "브라우저 저장소를 쓰지 못했어요. 잠시 후 다시 시도해 주세요.";
+const QUOTA_MESSAGE: Record<StorageKind, string> = {
+  sessionStorage: "이 탭의 브라우저 저장 공간이 가득 찼어요. 이 사이트를 새 탭에서 열어 다시 진행해 주세요.",
+  localStorage:
+    "이 사이트가 브라우저에 저장할 수 있는 공간이 가득 찼어요. 브라우저 설정에서 이 사이트 데이터를 지우면 공간이 생기지만, 내 일정에 저장한 여행도 함께 지워져요.",
 };
+
+/** 원인과 고치는 방법. 화면은 앞에 '무슨 일'을 붙여 보여준다. 공간 부족은 저장소마다 고치는 방법이 다르다. */
+export function storageFailureMessage(reason: StorageFailureReason, kind: StorageKind): string {
+  if (reason === "blocked") return BLOCKED_MESSAGE;
+  if (reason === "quota") return QUOTA_MESSAGE[kind];
+  return UNKNOWN_MESSAGE;
+}
 
 /** 저장소를 쓰지 못했을 때 던지는 예외. 저장본 보관소(@/lib/saved-trips/store)처럼 예외로 실패를 알리는 곳에서 쓴다. */
 export class StorageUnavailableError extends Error {
   readonly reason: StorageFailureReason;
-  constructor(reason: StorageFailureReason, options?: { cause?: unknown }) {
-    super(STORAGE_FAILURE_MESSAGE[reason], options);
+  constructor(reason: StorageFailureReason, kind: StorageKind, options?: { cause?: unknown }) {
+    super(storageFailureMessage(reason, kind), options);
     this.name = "StorageUnavailableError";
     this.reason = reason;
   }
@@ -58,12 +73,10 @@ export function classifyStorageError(error: unknown): StorageFailureReason {
   return "unknown";
 }
 
-export function toStorageFailure(error: unknown): StorageFailure {
+export function toStorageFailure(error: unknown, kind: StorageKind): StorageFailure {
   const reason = classifyStorageError(error);
-  return { reason, message: STORAGE_FAILURE_MESSAGE[reason] };
+  return { reason, message: storageFailureMessage(reason, kind) };
 }
-
-type StorageKind = "localStorage" | "sessionStorage";
 
 /** window.sessionStorage 같은 속성을 읽는 것만으로도 SecurityError가 날 수 있어 여기서만 연다. */
 function openStorage(kind: StorageKind): Storage {
@@ -71,9 +84,9 @@ function openStorage(kind: StorageKind): Storage {
   try {
     storage = (globalThis as { [K in StorageKind]?: Storage })[kind];
   } catch (error) {
-    throw new StorageUnavailableError("blocked", { cause: error });
+    throw new StorageUnavailableError("blocked", kind, { cause: error });
   }
-  if (!storage) throw new StorageUnavailableError("blocked");
+  if (!storage) throw new StorageUnavailableError("blocked", kind);
   return storage;
 }
 
@@ -83,7 +96,7 @@ function readItem(kind: StorageKind, key: string): ReadResult {
   try {
     return { ok: true, value: openStorage(kind).getItem(key) };
   } catch (error) {
-    return { ok: false, ...toStorageFailure(error) };
+    return { ok: false, ...toStorageFailure(error, kind) };
   }
 }
 
@@ -92,7 +105,7 @@ function writeItem(kind: StorageKind, key: string, value: string): StorageWriteR
     openStorage(kind).setItem(key, value);
     return { ok: true };
   } catch (error) {
-    return { ok: false, ...toStorageFailure(error) };
+    return { ok: false, ...toStorageFailure(error, kind) };
   }
 }
 
@@ -118,7 +131,7 @@ export function readDeviceUserId(): DeviceUserIdResult {
 /** readDeviceUserId와 같지만 실패하면 StorageUnavailableError를 던진다(저장본 보관소용). */
 export function getDeviceUserId(): Uuid {
   const result = readDeviceUserId();
-  if (!result.ok) throw new StorageUnavailableError(result.reason);
+  if (!result.ok) throw new StorageUnavailableError(result.reason, "localStorage");
   return result.id;
 }
 
@@ -137,6 +150,9 @@ export type DraftSnapshot =
   | { status: "empty" }
   | { status: "invalid" }
   | ({ status: "unavailable" } & StorageFailure);
+
+/** 초안이 있지만 열 수 없는 상태(저장소를 읽지 못함·손상) */
+export type DraftProblem = Extract<DraftSnapshot, { status: "invalid" | "unavailable" }>;
 
 const EMPTY_SNAPSHOT: DraftSnapshot = { status: "empty" };
 const INVALID_SNAPSHOT: DraftSnapshot = { status: "invalid" };
@@ -262,7 +278,28 @@ function isTrip(v: unknown): boolean {
 }
 
 function isPlace(v: unknown): v is Obj {
-  return isObj(v) && isId(v.id) && typeof v.name === "string" && isNum(v.lat) && isNum(v.lng);
+  return (
+    isObj(v) &&
+    isId(v.id) &&
+    typeof v.name === "string" &&
+    isNum(v.lat) &&
+    isNum(v.lng) &&
+    // 운영시간은 정보가 없으면 null. 동선 계산이 요일별 배열을 읽는다.
+    (v.opening_hours == null || isOpeningHours(v.opening_hours))
+  );
+}
+
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+function isOpeningHours(v: unknown): boolean {
+  if (!isObj(v)) return false;
+  return Object.entries(v).every(
+    ([day, ranges]) =>
+      WEEKDAYS.includes(day) &&
+      Array.isArray(ranges) &&
+      // 자정까지 여는 범위의 끝은 "24:00"이다(@/lib/places/opening-hours).
+      ranges.every((r) => isObj(r) && isLocalTime(r.opens_at) && (isLocalTime(r.closes_at) || r.closes_at === "24:00")),
+  );
 }
 
 /**

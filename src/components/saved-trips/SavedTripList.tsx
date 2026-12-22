@@ -15,7 +15,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { classifyStorageError, saveCurrentDraft, STORAGE_FAILURE_MESSAGE } from "@/lib/draft-store";
+import { classifyStorageError, saveCurrentDraft, storageFailureMessage } from "@/lib/draft-store";
 import { listSavedTrips, loadSavedTrip } from "@/lib/saved-trips/list-saved-trips";
 import { NEW_TRIP_PATH, TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength } from "@/lib/trip";
@@ -57,7 +57,7 @@ export function SavedTripList() {
           message:
             reason === "unknown"
               ? "저장한 일정을 불러오지 못했어요. 페이지를 새로 고쳐 다시 시도해 주세요."
-              : `저장한 일정을 불러오지 못했어요. ${STORAGE_FAILURE_MESSAGE[reason]}`,
+              : `저장한 일정을 불러오지 못했어요. ${storageFailureMessage(reason, "localStorage")}`,
         });
       });
     return () => {

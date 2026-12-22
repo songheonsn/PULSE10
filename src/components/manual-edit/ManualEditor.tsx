@@ -21,7 +21,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { DraftProblemNotice } from "@/components/trip/DraftProblemNotice";
-import { getDraftSnapshot, saveCurrentDraft, type DraftSnapshot } from "@/lib/draft-store";
+import { getDraftSnapshot, saveCurrentDraft, type DraftProblem } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
 import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
 import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
@@ -38,8 +38,6 @@ import styles from "./ManualEdit.module.css";
 const MIN_EDGE_PX = 64;
 /** 넓은 화면에서 넘기기 영역이 차지하는 화면 폭 비율의 최소값 */
 const MIN_EDGE_RATIO = 0.16;
-
-type DraftProblem = Extract<DraftSnapshot, { status: "invalid" | "unavailable" }>;
 
 /** 고칠 일정. 초안이 없거나 배치된 장소가 없으면 draft가 null. 저장소를 읽지 못했거나 초안이 손상됐으면 problem. */
 function loadEditingDraft(): { draft: TripDraft | null; problem: DraftProblem | null } {
@@ -71,7 +69,7 @@ function sameSchedule(a: TripDraft, b: TripDraft): boolean {
 }
 
 export function ManualEditor() {
-  const [loaded, setLoaded] = useState<{ draft: TripDraft | null; problem?: DraftProblem | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ draft: TripDraft | null; problem: DraftProblem | null } | null>(null);
   // 이 화면에 들어올 때의 초안. 현재 초안과 날짜·순서·시각이 다르면 '수정 완료' 전의 변경이 있다.
   const [openedDraft, setOpenedDraft] = useState<TripDraft | null>(null);
   const [pending, setPending] = useState(false);
@@ -147,7 +145,7 @@ export function ManualEditor() {
         setStatus("");
         return false;
       }
-      setLoaded({ draft: result.draft });
+      setLoaded({ draft: result.draft, problem: null });
       if (showDayNo !== undefined) setSelectedDayNo(showDayNo);
       setStatus(done);
       return true;

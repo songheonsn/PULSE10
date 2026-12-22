@@ -12,11 +12,14 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import { computeAutoItinerary } from "@/lib/itinerary/auto-itinerary";
 import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
 import { busanBeforeGeneration } from "@/lib/place-count/test-fixtures";
+import { searchDevPlaces } from "@/lib/dev/dev-search-catalog";
+import { fromGooglePlace, fromKakaoPlace } from "@/lib/places/server/normalize";
 import { busanSample } from "@/lib/sample";
 import { listSavedTrips, loadSavedTrip } from "@/lib/saved-trips/list-saved-trips";
 import { saveTrip } from "@/lib/saved-trips/save-trip";
 import { localSavedTripStore } from "@/lib/saved-trips/store";
 import { createTripDraft } from "@/lib/trip-draft";
+import { addPlace } from "@/lib/trip-places";
 import type { TripDraft } from "@/types";
 import {
   classifyStorageError,
@@ -28,7 +31,7 @@ import {
   readCurrentDraft,
   readDeviceUserId,
   saveCurrentDraft,
-  STORAGE_FAILURE_MESSAGE,
+  storageFailureMessage,
   StorageUnavailableError,
   subscribeCurrentDraft,
 } from "./draft-store";
@@ -119,7 +122,7 @@ describe("SecurityError: 브라우저가 저장소를 막음", () => {
     const snapshot = getDraftSnapshot();
     assert.equal(snapshot.status, "unavailable");
     assert.equal(snapshot.status === "unavailable" && snapshot.reason, "blocked");
-    assert.equal(snapshot.status === "unavailable" && snapshot.message, STORAGE_FAILURE_MESSAGE.blocked);
+    assert.equal(snapshot.status === "unavailable" && snapshot.message, storageFailureMessage("blocked", "sessionStorage"));
     assert.equal(readCurrentDraft(), null);
   });
 
@@ -142,7 +145,7 @@ describe("SecurityError: 브라우저가 저장소를 막음", () => {
     const off = subscribeCurrentDraft(() => (notified += 1));
     const written = saveCurrentDraft(newDraft());
     off();
-    assert.deepEqual(written, { ok: false, reason: "blocked", message: STORAGE_FAILURE_MESSAGE.blocked });
+    assert.deepEqual(written, { ok: false, reason: "blocked", message: storageFailureMessage("blocked", "sessionStorage") });
     assert.equal(notified, 0);
   });
 
@@ -166,7 +169,7 @@ describe("SecurityError: 브라우저가 저장소를 막음", () => {
     const result = await saveTrip(busanSample.generatedDraft);
     assert.equal(result.ok, false);
     assert.equal(!result.ok && result.code, "SAVE_FAILED");
-    assert.ok(!result.ok && result.message.includes(STORAGE_FAILURE_MESSAGE.blocked));
+    assert.ok(!result.ok && result.message.includes(storageFailureMessage("blocked", "localStorage")));
   });
 
   test("F-17: localStorage가 막히면 목록 읽기 실패가 blocked로 분류된다(S7이 원인을 안내)", async () => {
@@ -190,7 +193,7 @@ describe("QuotaExceededError: 저장 공간 부족", () => {
     const written = saveCurrentDraft(newDraft("강릉"));
     off();
 
-    assert.deepEqual(written, { ok: false, reason: "quota", message: STORAGE_FAILURE_MESSAGE.quota });
+    assert.deepEqual(written, { ok: false, reason: "quota", message: storageFailureMessage("quota", "sessionStorage") });
     assert.equal(notified, 0);
     assert.equal(readCurrentDraft()?.trip.city_name, "부산");
   });
@@ -202,6 +205,22 @@ describe("QuotaExceededError: 저장 공간 부족", () => {
     assert.equal(classifyStorageError(domError("SecurityError", 18)), "blocked");
     assert.equal(classifyStorageError(new TypeError("x")), "unknown");
     assert.equal(classifyStorageError(null), "unknown");
+  });
+
+  test("공간 부족 안내는 저장소마다 고치는 방법이 다르다(탭별 sessionStorage는 새 탭, 사이트 공용 localStorage는 사이트 데이터)", () => {
+    const session = storageFailureMessage("quota", "sessionStorage");
+    const local = storageFailureMessage("quota", "localStorage");
+    assert.match(session, /새 탭/);
+    assert.match(local, /사이트 데이터/);
+    assert.match(local, /내 일정에 저장한 여행도 함께 지워져요/);
+    assert.doesNotMatch(session + local, /탭을 닫/);
+    assert.equal(storageFailureMessage("blocked", "sessionStorage"), storageFailureMessage("blocked", "localStorage"));
+  });
+
+  test("사용자 ID를 새로 만들 공간이 없으면 localStorage용 안내를 돌려준다(S1)", () => {
+    local.options = { failSet: quotaError };
+    const result = readDeviceUserId();
+    assert.equal(!result.ok && result.message, storageFailureMessage("quota", "localStorage"));
   });
 
   test("새 사용자 ID를 저장하지 못하면 실패를 돌려주고, 저장되지 않은 ID를 쓰지 않는다", () => {
@@ -232,7 +251,7 @@ describe("QuotaExceededError: 저장 공간 부족", () => {
     const second = await saveTrip(edited, localSavedTripStore, new Date("2026-12-13T00:00:00Z"));
 
     assert.equal(second.ok, false);
-    assert.ok(!second.ok && second.message.includes(STORAGE_FAILURE_MESSAGE.quota));
+    assert.ok(!second.ok && second.message.includes(storageFailureMessage("quota", "localStorage")));
     assert.equal(local.map.get(`pulse10:saved-trips:${userId}`), savedRaw);
     local.options = {};
     const { cards } = await listSavedTrips();
@@ -283,6 +302,9 @@ describe("손상된 JSON과 잘못된 내부 필드", () => {
     ["일정 항목이 담지 않은 장소를 가리킴", (d) => (d.itinerary_items[0].trip_place_id = "missing")],
     ["일정 항목의 도착 시각이 틀림", (d) => (d.itinerary_items[0].arrive_time = "25:00")],
     ["일정 항목의 일차가 0", (d) => (d.itinerary_items[0].day_no = 0)],
+    ["운영시간이 객체가 아님", (d) => ((d.places[0] as unknown as Record<string, unknown>).opening_hours = "매일 10시")],
+    ["운영시간 요일 키가 틀림", (d) => ((d.places[0] as unknown as Record<string, unknown>).opening_hours = { monday: [] })],
+    ["운영시간 범위 시각이 틀림", (d) => ((d.places[0] as unknown as Record<string, unknown>).opening_hours = { mon: [{ opens_at: "9시", closes_at: "18:00" }] })],
     ["교통수단이 규격 밖", (d) => ((d.itinerary_items[1] as unknown as Record<string, unknown>).travel_mode = "plane")],
   ];
   for (const [name, corrupt] of cases) {
@@ -324,6 +346,47 @@ describe("손상된 JSON과 잘못된 내부 필드", () => {
 
 describe("정상 초안은 형식 검사를 통과한다", () => {
   test("S1 createTripDraft 결과", () => assert.ok(isTripDraft(newDraft())));
+  test("운영시간: 자정까지 여는 범위의 끝 24:00, 휴무일 빈 배열, 정보 없음 null은 정상", () => {
+    const d = structuredClone(busanSample.generatedDraft);
+    d.places[0].opening_hours = { mon: [{ opens_at: "18:00", closes_at: "24:00" }], tue: [] };
+    d.places[1].opening_hours = null;
+    assert.ok(isTripDraft(d));
+  });
+  test("실제 검색 결과(카카오·Google·개발용)를 담은 초안은 정상 (운영시간 24:00·휴무·null 포함)", () => {
+    const fetchedAt = "2026-12-10T08:00:00Z";
+    const kakao = fromKakaoPlace(
+      { id: "7913306", place_name: "해운대해수욕장", category_name: "여행 > 관광,명소 > 해수욕장,해변", category_group_name: "관광명소", address_name: "부산 해운대구 우동", road_address_name: "", x: "129.159854668484", y: "35.1585232170784" },
+      fetchedAt,
+    );
+    const google = fromGooglePlace(
+      {
+        id: "ChIJLU7jZClu5kcR4PcOOO6p3I0",
+        displayName: { text: "에펠탑" },
+        formattedAddress: "Av. Gustave Eiffel, 75007 Paris",
+        location: { latitude: 48.8583701, longitude: 2.2944813 },
+        primaryTypeDisplayName: { text: "역사적 명소" },
+        regularOpeningHours: {
+          periods: [
+            { open: { day: 2, hour: 9, minute: 0 }, close: { day: 3, hour: 0, minute: 0 } },
+            { open: { day: 5, hour: 18, minute: 0 }, close: { day: 6, hour: 2, minute: 0 } },
+          ],
+        },
+      },
+      fetchedAt,
+    );
+    const alwaysOpen = fromGooglePlace(
+      { id: "always", displayName: { text: "24시 편의점" }, formattedAddress: "x", location: { latitude: 48.85, longitude: 2.29 }, regularOpeningHours: { periods: [{ open: { day: 0, hour: 0, minute: 0 } }] } },
+      fetchedAt,
+    );
+    assert.ok(kakao && google && alwaysOpen);
+    const city = { name: "부산", lat: 35.1796, lng: 129.0756 };
+    const dev = ["시장", "카페", "해변", "타워", "박물관"].flatMap((q) => searchDevPlaces(q, city));
+    assert.ok(dev.length > 0);
+    let draft = newDraft();
+    for (const place of [kakao, google, alwaysOpen, ...dev]) draft = addPlace(draft, place);
+    assert.ok(draft.trip_places.length >= 3);
+    assert.ok(isTripDraft(draft));
+  });
   test("부산 샘플: 생성 전·생성 결과", () => {
     assert.ok(isTripDraft(busanSample.beforeGeneration));
     assert.ok(isTripDraft(busanSample.generatedDraft));

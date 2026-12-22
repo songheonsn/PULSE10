@@ -30,6 +30,7 @@
 | `src/lib/places/` | 제공자 선택(국내 카카오·해외 Google, `region.ts`), 운영시간 변환, 서버 전용 API 호출·캐시·호출량 제한(`server/`) |
 | `src/lib/dev/dev-search-catalog.ts` | 개발·테스트 전용 장소·여행지 목록. `PLACE_SEARCH_PROVIDER=dev`일 때만 쓴다. |
 | `src/lib/sample.ts` | 부산 샘플을 공통 타입으로 불러오는 `busanSample` |
+| `src/lib/draft-store.ts` | 화면 사이 편집 초안(sessionStorage)과 기기 단위 사용자 ID(localStorage)의 안전한 읽기·쓰기, 초안 형식 검사(`isTripDraft`). 화면은 브라우저 저장소를 직접 쓰지 않고 이 파일을 쓴다. 쓰기는 예외 대신 `{ ok }` 결과를 돌려주므로 실패하면 다음 화면으로 넘어가지 않는다. |
 | `src/lib/trip.ts` | 일차별 묶기, 날짜·시각 표시 같은 화면 공통 계산 |
 | `src/lib/itinerary/` | F-05 자동 동선 계산(`plan-itinerary.ts`), F-06 장소 수 판단 연결 지점(`place-count.ts`). 화면·F-14는 `@/lib/rebuild/generate-itinerary`의 `generateItinerary`를 부른다. |
 | `src/lib/routing/travel-leg.ts` | F-05·F-13·F-14 공통 `getTravelLeg`(구간 하나, 실제 출발 시각)·`getTravelLegs`(계획용 일괄 조회). 서버 `/api/travel/legs`를 부른다. 개발 서버에서 `sessionStorage.setItem("pulse10:dev:routing-fail", "1")`로 이동 조회 실패를 재현할 수 있다. |

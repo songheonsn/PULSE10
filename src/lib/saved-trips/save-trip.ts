@@ -6,7 +6,7 @@
  * 성공하면 saved_at·updated_at이 갱신된 초안을 돌려준다. 호출한 화면은 이 초안으로 편집을 이어 간다.
  */
 import type { ScheduleResult, TripDraft } from "@/types";
-import { classifyStorageError, STORAGE_FAILURE_MESSAGE } from "@/lib/draft-store";
+import { classifyStorageError, storageFailureMessage } from "@/lib/draft-store";
 import { toIsoTimestamp } from "@/lib/trip-draft";
 import { savedTripStore, type SavedTripStore } from "./store";
 
@@ -15,7 +15,7 @@ const SAVE_FAILED_MESSAGE = "일정을 저장하지 못했어요. 다시 시도�
 /** 저장 실패 문구. 브라우저 저장소가 막혔거나 공간이 부족하면 그 원인과 고치는 방법을 알린다. */
 function saveFailedMessage(error: unknown): string {
   const reason = classifyStorageError(error);
-  return reason === "unknown" ? SAVE_FAILED_MESSAGE : `일정을 저장하지 못했어요. ${STORAGE_FAILURE_MESSAGE[reason]}`;
+  return reason === "unknown" ? SAVE_FAILED_MESSAGE : `일정을 저장하지 못했어요. 이 화면의 일정과 이전에 저장한 일정은 그대로 있어요. ${storageFailureMessage(reason, "localStorage")}`;
 }
 
 /**
