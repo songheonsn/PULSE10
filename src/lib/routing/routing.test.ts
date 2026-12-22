@@ -15,6 +15,9 @@ import {
   TravelLegError,
 } from "./travel-leg";
 import type { TravelLegsResponse } from "./types";
+import { DOMESTIC_TRANSIT_NOTICE, hasDomesticTransitLeg } from "./transit-notice";
+import type { DaySchedule } from "@/lib/trip";
+import type { TravelMode } from "@/types";
 
 const respond = (body: TravelLegsResponse) => (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
 const okLeg = { travel_mode: "car", travel_minutes: 12, provider: "kakao", basis: "scheduled" } as const;
@@ -125,7 +128,8 @@ describe("브라우저 제공자 (서버 응답 처리)", () => {
   });
 
   test("서버까지 이어서: 일괄 조회는 plan, 단건은 exact로 보낸다", async () => {
-    const upstream = fakeUpstream();
+    // 대중교통 경로가 없는 지역으로 두면 자동차 단계로 넘어간다: 계획은 다중 목적지, 확정은 미래 운행 정보
+    const upstream = fakeUpstream({ noTransit: () => true });
     const { provider } = providerThroughHandler(upstream.fetch, { config: testConfig() });
     const points = scatteredPlaces(4, BUSAN, 3);
     const legs = await getTravelLegs(points, [[0, 1], [0, 2], [0, 3]], "2026-12-21T11:00", provider);
@@ -145,3 +149,34 @@ describe("기본 제공자", () => {
   });
 });
 
+
+describe("국내 버스·지하철 안내 (S3·S5·S6 타임라인)", () => {
+  const day = (stops: { lat: number; lng: number; mode: TravelMode | null }[]): DaySchedule =>
+    ({
+      day_no: 1,
+      date: "2026-12-21",
+      total_travel_minutes: 0,
+      entries: stops.map((s, k) => ({
+        item: { seq: k + 1, travel_mode: s.mode, travel_minutes: s.mode ? 10 : null },
+        place: { lat: s.lat, lng: s.lng },
+      })),
+    }) as unknown as DaySchedule;
+  const near = (p: { lat: number; lng: number }, d: number) => ({ lat: p.lat + d, lng: p.lng + d });
+
+  test("국내 버스·지하철 구간이 있는 날만 안내한다", () => {
+    assert.equal(hasDomesticTransitLeg(day([{ ...BUSAN, mode: null }, { ...near(BUSAN, 0.01), mode: "bus" }])), true);
+    assert.equal(hasDomesticTransitLeg(day([{ ...BUSAN, mode: null }, { ...near(BUSAN, 0.01), mode: "subway" }])), true);
+    assert.equal(hasDomesticTransitLeg(day([{ ...BUSAN, mode: null }, { ...near(BUSAN, 0.01), mode: "car" }])), false);
+    assert.equal(hasDomesticTransitLeg(day([{ ...BUSAN, mode: null }])), false);
+    assert.equal(hasDomesticTransitLeg(day([])), false);
+  });
+
+  test("해외 대중교통(여행 당일 출발 시각으로 조회)은 안내하지 않는다", () => {
+    assert.equal(hasDomesticTransitLeg(day([{ ...PARIS, mode: null }, { ...near(PARIS, 0.01), mode: "subway" }])), false);
+  });
+
+  test("문구는 조회 시점 기준이며 당일 시간표와 다를 수 있음을 알린다", () => {
+    assert.match(DOMESTIC_TRANSIT_NOTICE, /조회한 때/);
+    assert.match(DOMESTIC_TRANSIT_NOTICE, /여행 당일 시간표/);
+  });
+});

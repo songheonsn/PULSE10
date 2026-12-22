@@ -3,7 +3,11 @@
  *
  * 1. 같은 요청 안의 같은 구간(좌표 기준)을 하나로 합친다. 5m 이내 같은 위치는 0분 도보로 채운다(외부 호출 없음).
  * 2. 구간마다 policy.planAttempts로 시도할 제공자 순서를 정한다. 지원하지 않는 수단이면 UNSUPPORTED_MODE.
- * 3. 단계별로 실행한다. 1단계는 모든 구간의 첫 수단, 경로가 없던 구간만 2단계에서 다음 수단 …
+ * 3. 수단 순서(도보 → 대중교통 → 자동차) 단위로 실행한다. 각 단계에서는 지금 시도할 수단이 그 단계 수단인 구간만 조회하고,
+ *    경로가 없던 구간만 다음 수단으로 넘어간다. 시도 횟수가 아니라 수단으로 나누므로, 근거리(도보부터)와 원거리(대중교통부터)가
+ *    섞여도 자동차 조회는 한 단계에 모여 다중 목적지(Google 행렬) 묶음이 나뉘지 않는다.
+ *    - 국내 auto: (직선 1km 이하면 카카오맵 도보 →) 카카오맵 대중교통 → 카카오 자동차. 도보·대중교통은 구간마다 1건이고
+ *      출발 시각을 보내지 않는다(대중교통은 조회 시점 기준).
  *    - 계획(plan) 단계의 카카오 자동차: 같은 출발지에서 반경 10km 안 목적지가 3곳 이상이면 다중 목적지 1건으로 묶는다.
  *    - 계획 단계의 Google: GOOGLE_ROUTE_MATRIX_ENABLED=1이면 같은 출발지·수단을 행렬 한 줄로 묶는다(과금 요소 수는 같고 요청 수가 준다).
  *    - 확정(exact) 단계: 실제 출발 시각으로 단건 조회한다(카카오 미래 운행 정보, Google 대중교통·교통 반영 자동차).
@@ -22,6 +26,8 @@ import {
   kakaoCarLeg,
   kakaoCarRow,
 } from "./kakao";
+import { kakaoTransitLeg } from "./kakao-transit";
+import { kakaoWalkLeg } from "./kakao-walk";
 import { GOOGLE_MATRIX_MAX_ELEMENTS, googleMatrixRow, googleRoute, type GoogleMode, type GoogleRouteOptions } from "./google";
 import { planAttempts, type Attempt } from "./policy";
 import { localToUtc, timeZoneAt, toRfc3339, transitDeparture } from "./timezone";
@@ -40,8 +46,24 @@ interface Unique {
   from: LatLng;
   to: LatLng;
   attempts: Attempt[];
+  /** 지금 시도할 attempts 번호 */
+  step: number;
   result: ResolvedLeg | null;
   done: boolean;
+}
+
+/** 수단 단계: 도보 0, 대중교통 1, 자동차 2. 한 구간의 attempts는 이 값이 커지는 순서다(policy.ts). */
+export function attemptRank(attempt: Attempt): number {
+  switch (attempt.provider) {
+    case "kakao_walk":
+      return 0;
+    case "kakao_transit":
+      return 1;
+    case "kakao":
+      return 2;
+    default:
+      return attempt.mode === "WALK" ? 0 : attempt.mode === "TRANSIT" ? 1 : 2;
+  }
 }
 
 const pointKey = (p: LatLng) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
@@ -76,7 +98,7 @@ export async function resolveLegs(
     const key = `${pointKey(from)}>${pointKey(to)}`;
     let unique = uniqueByKey.get(key);
     if (!unique) {
-      unique = { from, to, attempts: [], result: null, done: false };
+      unique = { from, to, attempts: [], step: 0, result: null, done: false };
       uniqueByKey.set(key, unique);
     }
     return unique;
@@ -97,7 +119,7 @@ export async function resolveLegs(
     u.attempts = plan.attempts;
   }
   const needs = (provider: Attempt["provider"]) => uniques.some((u) => u.attempts.some((a) => a.provider === provider));
-  if (needs("kakao") && !config.kakaoKey) {
+  if ((needs("kakao") || needs("kakao_transit") || needs("kakao_walk")) && !config.kakaoKey) {
     throw new TravelServiceError("NOT_CONFIGURED", "국내 이동시간 조회에 필요한 KAKAO_REST_API_KEY가 서버에 설정되지 않았어요.");
   }
   if (needs("google") && !config.googleKey) {
@@ -114,13 +136,24 @@ export async function resolveLegs(
   };
   const signal = deps.ctx.signal ? AbortSignal.any([deps.ctx.signal, abort.signal]) : abort.signal;
   const run: ResolveDeps = { ...deps, ctx: { ...deps.ctx, signal, onFailure: fail } };
-  const maxStages = Math.max(0, ...uniques.map((u) => u.attempts.length));
-  for (let stage = 0; stage < maxStages; stage++) {
-    const pending = uniques.filter((u) => !u.done && u.attempts[stage]);
-    const kakao = pending.filter((u) => u.attempts[stage].provider === "kakao");
-    const google = pending.filter((u) => u.attempts[stage].provider === "google");
-    await settleAll([...kakaoTasks(kakao, request, run), ...googleTasks(google, stage, request, run)], fail);
+  const current = (u: Unique) => u.attempts[u.step];
+  for (;;) {
+    const waiting = uniques.filter((u) => !u.done && current(u));
+    if (waiting.length === 0) break;
+    const rank = Math.min(...waiting.map((u) => attemptRank(current(u))));
+    const pending = waiting.filter((u) => attemptRank(current(u)) === rank);
+    const of = (provider: Attempt["provider"]) => pending.filter((u) => current(u).provider === provider);
+    await settleAll(
+      [
+        ...kakaoWalkTasks(of("kakao_walk"), run),
+        ...kakaoTransitTasks(of("kakao_transit"), run),
+        ...kakaoTasks(of("kakao"), request, run),
+        ...googleTasks(of("google"), request, run),
+      ],
+      fail,
+    );
     if (failure.error !== null) throw failure.error;
+    for (const u of pending) if (!u.done) u.step += 1;
   }
 
   const legs = order.map((u) => u.result);
@@ -141,6 +174,29 @@ const settle = (u: Unique, leg: Omit<ResolvedLeg, "provider" | "basis"> | null, 
     u.done = true;
   }
 };
+
+/**
+ * 카카오맵 대중교통 작업 목록. 계획·확정 단계 모두 구간마다 1건이다(다중 목적지·출발 시각 인자가 없다).
+ * 결과는 조회 시점 기준이라 반영 방식은 current_traffic이다.
+ */
+function kakaoTransitTasks(units: Unique[], deps: ResolveDeps): Promise<void>[] {
+  const key = deps.config.kakaoKey!;
+  return units.map((u) =>
+    kakaoTransitLeg(deps.ctx, key, u.from, u.to).then((route) =>
+      settle(u, route && { travel_mode: route.travel_mode, travel_minutes: route.minutes }, "kakao", "current_traffic"),
+    ),
+  );
+}
+
+/** 카카오맵 도보 작업 목록. 구간마다 1건, 시각과 무관(time_independent) */
+function kakaoWalkTasks(units: Unique[], deps: ResolveDeps): Promise<void>[] {
+  const key = deps.config.kakaoKey!;
+  return units.map((u) =>
+    kakaoWalkLeg(deps.ctx, key, u.from, u.to).then((minutes) =>
+      settle(u, minutes === null ? null : { travel_mode: "walk", travel_minutes: minutes }, "kakao", "time_independent"),
+    ),
+  );
+}
 
 /** 카카오 자동차 작업 목록 */
 function kakaoTasks(units: Unique[], request: TravelLegsRequest, deps: ResolveDeps): Promise<void>[] {
@@ -218,11 +274,11 @@ export function resetGoogleMatrixState(): void {
   googleMatrixDenied = false;
 }
 
-function googleTasks(units: Unique[], stage: number, request: TravelLegsRequest, deps: ResolveDeps): Promise<void>[] {
+function googleTasks(units: Unique[], request: TravelLegsRequest, deps: ResolveDeps): Promise<void>[] {
   const key = deps.config.googleKey!;
   const { ctx } = deps;
   const tasks: Promise<void>[] = [];
-  const modeOf = (u: Unique) => (u.attempts[stage] as { mode: GoogleMode }).mode;
+  const modeOf = (u: Unique) => (u.attempts[u.step] as { mode: GoogleMode }).mode;
   const useMatrix = request.quality === "plan" && deps.config.googleRouteMatrix && !googleMatrixDenied;
   // 행렬 호출의 권한 오류는 요청 전체를 멈추지 않고 단건 조회로 바꾼다. 그래서 행렬 호출에는 onFailure를 주지 않고,
   // 권한 오류가 아닌 실패만 직접 넘긴다.

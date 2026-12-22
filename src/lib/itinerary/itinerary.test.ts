@@ -12,6 +12,8 @@ import { toMinutes } from "@/lib/rebuild/schedule-rules";
 import { distanceKm } from "@/lib/routing/dev-estimate";
 import {
   BUSAN,
+  KAKAO_TRANSIT_PATH,
+  KAKAO_WALK_PATH,
   fakeMinutes,
   fakeUpstream,
   makeDraft,
@@ -68,15 +70,31 @@ function assertValid(input: TripDraft, result: ScheduleResult): TripDraft {
   return result.draft;
 }
 
-describe("F-05 자동 생성 (국내, 카카오 자동차)", () => {
+describe("F-05 자동 생성 (국내, 카카오맵 대중교통 → 경로 없으면 카카오 자동차)", () => {
   const places = scatteredPlaces(10, BUSAN, 6, 4); // 핀 3곳(0·4·8번)
   const input = makeDraft(places, BUSAN_TRIP);
 
-  test("핀 포함·하루 범위·실제 구간 값, 모든 구간이 카카오 자동차", async () => {
+  test("핀 포함·하루 범위·실제 구간 값, 모든 구간이 카카오맵 대중교통(버스·지하철), 자동차는 부르지 않는다", async () => {
     const { deps, upstream } = service();
     const snapshot = structuredClone(input);
     const draft = assertValid(input, await computeAutoItinerary(input, deps));
     assert.deepEqual(input, snapshot, "입력 초안을 바꾸지 않는다");
+    assertLegsAreProviderValues(draft, fakeMinutes.transit);
+    assert.ok(draft.itinerary_items.every((i) => i.travel_mode === null || i.travel_mode === "bus" || i.travel_mode === "subway"));
+    assert.ok(upstream.log.requests[KAKAO_TRANSIT_PATH] > 0);
+    assert.ok(upstream.log.calls.every((c) => c.endpoint === KAKAO_TRANSIT_PATH), "대중교통 경로가 있으면 자동차를 조회하지 않는다");
+    // 카카오맵 대중교통은 출발 시각 인자가 없다(조회 시점 기준)
+    for (const c of upstream.log.calls) {
+      assert.deepEqual([...new URL(c.url).searchParams.keys()].sort(), ["end_x", "end_y", "start_x", "start_y"]);
+    }
+    for (const item of draft.itinerary_items) {
+      assert.ok(toMinutes(item.arrive_time) >= 660 && toMinutes(item.arrive_time) + item.stay_minutes <= 1020);
+    }
+  });
+
+  test("대중교통 경로가 없는 구간(NO_RESULTS)만 카카오 자동차로 넘어가고, 확정 구간은 미래 운행 정보로 조회", async () => {
+    const { deps, upstream } = service({ noTransit: () => true });
+    const draft = assertValid(input, await computeAutoItinerary(input, deps));
     assertLegsAreProviderValues(draft, fakeMinutes.car);
     assert.ok(draft.itinerary_items.every((i) => i.travel_mode === null || i.travel_mode === "car"));
     for (const item of draft.itinerary_items) {
@@ -119,6 +137,18 @@ describe("F-05 자동 생성 (국내, 카카오 자동차)", () => {
   });
 });
 
+describe("F-05 자동 생성 (국내, 가까운 구간은 카카오맵 도보)", () => {
+  test("직선 1km 이하 구간은 도보, 그 밖은 대중교통 값으로 배치한다", async () => {
+    const input = makeDraft(scatteredPlaces(6, BUSAN, 1.2, 3), { ...BUSAN_TRIP, end: BUSAN_TRIP.start });
+    const { deps, upstream } = service();
+    const draft = assertValid(input, await computeAutoItinerary(input, deps));
+    assertLegsAreProviderValues(draft, (km) => (km <= 1 ? fakeMinutes.walk(km) : fakeMinutes.transit(km)));
+    assert.ok(draft.itinerary_items.some((i) => i.travel_mode === "walk"), "가까운 구간은 도보");
+    assert.ok(upstream.log.requests[KAKAO_WALK_PATH] > 0);
+    assert.equal(upstream.log.requests["/v1/directions"], undefined, "도보·대중교통 경로가 있으면 자동차를 부르지 않는다");
+  });
+});
+
 describe("F-05 자동 생성 (해외, Google)", () => {
   test("가까운 구간은 도보, 먼 구간은 대중교통, 확정 출발 시각은 파리 현지 → UTC", async () => {
     const places = scatteredPlaces(8, PARIS, 4, 3);
@@ -137,9 +167,20 @@ describe("실패 시 보존", () => {
   const input = makeDraft(scatteredPlaces(6, BUSAN, 5, 3), BUSAN_TRIP);
 
   for (const [name, options, pattern] of [
-    ["외부 API 오류", { failWith: { "/v1/destinations/directions": 500, "/v1/directions": 500 } }, /이동 정보를 불러오지 못했어요/],
+    ["외부 API 오류", { failWith: { [KAKAO_TRANSIT_PATH]: 500 } }, /이동 정보를 불러오지 못했어요/],
+    [
+      "카카오맵 대중교통 권한 없음(403, code -3)",
+      { failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 403, body: { code: -3, msg: "disabled" } } } },
+      /카카오맵 키로 길찾기\(대중교통·도보\)를 조회할 수 없어요\(code -3\)/,
+    ],
+    [
+      "카카오맵 대중교통 호출 한도(400, code -10)",
+      { failWithBody: { [KAKAO_TRANSIT_PATH]: { status: 400, body: { code: -10, msg: "API limit has been exceeded." } } } },
+      /카카오맵 길찾기 호출 한도를 넘었어요\(code -10\)/,
+    ],
     ["API 키 누락", { config: testConfig({ kakaoKey: null }) }, /KAKAO_REST_API_KEY/],
     ["사용량 한도", { config: testConfig({}, { TRAVEL_TIME_DAILY_UNITS: "2" }) }, /사용량 한도/],
+    ["대중교통 하루 상한", { config: testConfig({}, { TRAVEL_TIME_KAKAO_TRANSIT_DAILY: "3" }) }, /대중교통 이동시간 조회 횟수를 모두 썼어요/],
   ] as const) {
     test(`${name}: ROUTING_UNAVAILABLE, 입력 초안은 그대로`, async () => {
       const { deps } = service(options as never);
@@ -174,7 +215,7 @@ describe("F-14 재구성·F-13 수동 재계산도 같은 서비스", () => {
     const rebuilt = assertValid(edited, result);
     assert.ok(rebuilt.itinerary_items.some((i) => i.trip_place_id === "tp-5"));
     assert.ok(appRequests() > before, "재구성도 같은 이동 서비스를 부른다");
-    assertLegsAreProviderValues(rebuilt, fakeMinutes.car);
+    assertLegsAreProviderValues(rebuilt, fakeMinutes.transit);
   });
 
   test("F-13: 다른 날로 옮기면 두 날 모두 실제 구간으로 다시 계산, 실패하면 이전 초안 유지", async () => {
@@ -187,12 +228,12 @@ describe("F-14 재구성·F-13 수동 재계산도 같은 서비스", () => {
     if (moved.ok) {
       const day2 = moved.draft.itinerary_items.filter((i) => i.day_no === 2);
       assert.ok(day2.every((i) => i.recalculated));
-      assertLegsAreProviderValues(moved.draft, fakeMinutes.car);
+      assertLegsAreProviderValues(moved.draft, fakeMinutes.transit);
     } else {
       assert.equal(moved.code, "INVALID_EDIT"); // 시간 안에 못 넣으면 수정 거절(이동 조회 오류 아님)
     }
     // 이동 서비스 오류: ROUTING_UNAVAILABLE, 입력 초안 그대로
-    const broken = service({ failWith: { "/v1/future/directions": 500, "/v1/directions": 500 } });
+    const broken = service({ failWith: { [KAKAO_TRANSIT_PATH]: 500 } });
     const snapshot = structuredClone(draft);
     const second = day1[1] ?? day1[0];
     const failed = await applyManualEditWith(
@@ -218,7 +259,7 @@ describe("F-14 재구성·F-13 수동 재계산도 같은 서비스", () => {
     }
     const updated = result.draft.itinerary_items.find((i) => i.trip_place_id === first.trip_place_id)!;
     assert.equal(updated.arrive_time, "11:10");
-    assertLegsAreProviderValues(result.draft, fakeMinutes.car);
+    assertLegsAreProviderValues(result.draft, fakeMinutes.transit);
   });
 });
 
@@ -271,7 +312,7 @@ describe("최종 확정 단계의 경로 없음 (리뷰 1·5)", () => {
       for (const tp of input.trip_places.filter((t) => t.is_pinned)) {
         assert.ok(draft.itinerary_items.some((i) => i.trip_place_id === tp.id), `핀 ${tp.id} 유지`);
       }
-      assertLegsAreProviderValues(draft, fakeMinutes.car);
+      assertLegsAreProviderValues(draft, fakeMinutes.transit);
       // 다시 계산하는 동안 출발지·도착지·출발 시각이 같은 조회는 한 번만 보냈다.
       assert.deepEqual(exact.duplicates(), []);
     });
