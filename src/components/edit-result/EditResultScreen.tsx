@@ -7,8 +7,8 @@
  * '← 일정 확인'은 S3(/trip/review)로 간다. 결과는 이미 초안 저장소에 있으므로 S3에서 저장 전 수정 결과가 그대로 보인다.
  *
  * '저장'은 S3과 같은 저장 동작(useSaveTrip → saveTrip, F-16)을 쓰고 성공하면 S7로 간다.
- * 선택한 날짜의 수정된 동선은 카카오 지도 위에 번호 마커와 연결선으로 그린다(F-15, KakaoTripMap).
- * 지도 키가 없거나 불러오지 못하면 S3(F-08)과 같은 TripMap 좌표 배치도로 그린다.
+ * 선택한 날짜의 수정된 동선은 지도 위에 번호 마커와 연결선으로 그린다(F-15, RegionTripMap: 국내 카카오·해외 Google).
+ * 지도 키가 없거나 불러오지 못하면 S3(F-08)과 같은 TripMap 좌표 배치도로 그리고, 저장은 지도와 무관하게 동작한다.
  * 날짜 탭 하나(selectedDayNo)로 지도와 타임라인을 함께 바꾼다.
  */
 "use client";
@@ -21,7 +21,7 @@ import { DraftProblemNotice } from "@/components/trip/DraftProblemNotice";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
-import { KakaoTripMap } from "@/components/trip/KakaoTripMap";
+import { RegionTripMap } from "@/components/trip/RegionTripMap";
 import { getDayMarkers } from "@/lib/map";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
 import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
@@ -129,7 +129,7 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
           >
             {/* 빈 날은 지도를 그리지 않는다. 같은 안내를 DayTimeline이 보여 주므로 두 번 나오지 않게 한다(S3와 같은 방식). */}
             {selectedDay.entries.length > 0 && (
-              <KakaoTripMap
+              <RegionTripMap
                 markers={getDayMarkers(selectedDay)}
                 center={{ lat: trip.city_lat, lng: trip.city_lng }}
                 showRoute

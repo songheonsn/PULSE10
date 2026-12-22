@@ -4,16 +4,11 @@
  */
 
 export interface TravelConfig {
+  /** 카카오모빌리티 자동차 길찾기와 카카오맵 대중교통 경로 조회에 함께 쓰는 REST API 키 */
   kakaoKey: string | null;
   googleKey: string | null;
   /** 개발 서버에서 TRAVEL_TIME_PROVIDER=dev면 키 없이 개발용 어림값을 돌려준다(운영 빌드에서는 무시). */
   devEstimates: boolean;
-  /**
-   * 국내 대중교통을 Google Routes로 조회할지. 기본 꺼짐.
-   * Google Routes 결과는 Google 지도가 아닌 지도와 함께 표시할 수 없다(Maps Service Specific Terms 20.2).
-   * 국내 일정 화면 지도가 카카오라면 켜지 않는다.
-   */
-  googleTransitInKorea: boolean;
   /** Google Compute Route Matrix 사용. 키에 권한이 있을 때만 켠다(기본 꺼짐: 경로 단건 조회). */
   googleRouteMatrix: boolean;
   /** 해외 자동차 확정 구간에 실시간·예측 교통 반영(TRAFFIC_AWARE, Pro 요금). 기본 켜짐 */
@@ -34,6 +29,12 @@ export interface TravelLimits {
   trustedProxyHops: number;
   /** 외부 API 동시 요청 수(서버 인스턴스 전체) */
   concurrency: number;
+  /**
+   * 카카오맵 API별 하루 호출 상한(서버 인스턴스 전체, KST 날짜). 카카오 무료 쿼터(대중교통·도보 각 일 1,000건)에 맞춘 기본값이다.
+   * 넘으면 카카오를 부르지 않고 RATE_LIMITED. 유료 쿼터를 켜면 사용 한도 금액에 맞춰 올린다. 0이면 그 API를 부르지 않는다.
+   */
+  kakaoTransitDaily: number;
+  kakaoWalkDaily: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -52,7 +53,6 @@ export function readTravelConfig(env: Env = process.env): TravelConfig {
     kakaoKey: readKey(env, "KAKAO_REST_API_KEY"),
     googleKey: readKey(env, "GOOGLE_MAPS_API_KEY"),
     devEstimates: env.TRAVEL_TIME_PROVIDER?.trim() === "dev" && env.NODE_ENV !== "production",
-    googleTransitInKorea: env.TRAVEL_GOOGLE_TRANSIT_KR?.trim() === "1",
     googleRouteMatrix: env.GOOGLE_ROUTE_MATRIX_ENABLED?.trim() === "1",
     googleTrafficAware: env.GOOGLE_ROUTES_TRAFFIC_AWARE?.trim() !== "0",
     limits: {
@@ -62,6 +62,8 @@ export function readTravelConfig(env: Env = process.env): TravelConfig {
       dailyUnits: readInt(env, "TRAVEL_TIME_DAILY_UNITS", 5000, 0),
       trustedProxyHops: readInt(env, "TRAVEL_TIME_TRUSTED_PROXY_HOPS", 0, 0, 10),
       concurrency: readInt(env, "TRAVEL_TIME_CONCURRENCY", 8, 1, 50),
+      kakaoTransitDaily: readInt(env, "TRAVEL_TIME_KAKAO_TRANSIT_DAILY", 1000, 0),
+      kakaoWalkDaily: readInt(env, "TRAVEL_TIME_KAKAO_WALK_DAILY", 1000, 0),
     },
   };
 }

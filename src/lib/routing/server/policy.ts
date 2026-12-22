@@ -6,13 +6,14 @@
  *
  * | 지역 | auto(기본)                                   | walk        | transit                       | car        |
  * |------|----------------------------------------------|-------------|-------------------------------|------------|
- * | 국내 | 카카오 자동차 (설정 시 Google 대중교통 → 카카오 자동차) | 미지원      | 설정 시 Google 대중교통        | 카카오     |
+ * | 국내 | 직선 1km 이하 도보 → 대중교통 → 자동차, 그 밖은 대중교통 → 자동차 (도보·대중교통 카카오맵, 자동차 카카오모빌리티) | 카카오맵 | 카카오맵(자동차로 바꾸지 않음) | 카카오모빌리티 |
  * | 해외 | 직선 1km 이하 도보 → 대중교통 → 자동차, 그 밖은 대중교통 → 자동차 (모두 Google) | Google | Google | Google |
  *
- * - 국내 도보: 카카오모빌리티 도보 API는 제휴 계약 전용이고, Google은 한국 도보 길찾기를 제공하지 않는다.
- * - 국내 대중교통: Google은 한국 대중교통 결과를 주지만, Google 지도가 아닌 지도(카카오)와 함께 표시하면
- *   약관(20.2) 위반이라 TRAVEL_GOOGLE_TRANSIT_KR=1일 때만 쓴다.
- * - 대중교통 결과가 없는 지역(예: 일본은 API로 대중교통이 나오지 않음)은 다음 수단으로 넘어간다.
+ * - 다음 수단으로 넘어가는 것은 제공자가 "경로 없음"이라고 답한 구간뿐이다. 권한·한도·서버 오류는 요청 전체를 실패시킨다.
+ * - 국내 도보: 카카오맵 도보 경로 조회(KAKAO_REST_API_KEY, 대중교통과 별도 일 1,000건). 가까운 구간은 대중교통보다
+ *   걷는 편이 빠르거나 대중교통 경로가 없어 자동차로 잡히므로(예: 170m가 '자동차 3분'), 해외처럼 도보를 먼저 조회한다.
+ * - 국내 대중교통: 카카오맵 대중교통 경로 조회(KAKAO_REST_API_KEY). 출발 시각을 넣을 수 없어 조회 시점 기준이다.
+ * - 대중교통 결과가 없는 지역(예: 일본은 Google API로 대중교통이 나오지 않음)은 다음 수단으로 넘어간다.
  */
 import type { LatLng } from "@/types";
 import { distanceKm } from "../dev-estimate";
@@ -21,35 +22,36 @@ import type { TravelConfig } from "./config";
 import type { GoogleMode } from "./google";
 import { isDomestic } from "./timezone";
 
-export type Attempt = { provider: "kakao" } | { provider: "google"; mode: GoogleMode };
+/** kakao: 카카오모빌리티 자동차, kakao_transit: 카카오맵 대중교통, kakao_walk: 카카오맵 도보, google: Google Routes */
+export type Attempt =
+  | { provider: "kakao" }
+  | { provider: "kakao_transit" }
+  | { provider: "kakao_walk" }
+  | { provider: "google"; mode: GoogleMode };
 
-/** 해외 auto에서 도보를 먼저 시도하는 직선거리 상한(km). 도보 약 15~20분 */
+/** auto에서 도보를 먼저 시도하는 직선거리 상한(km, 국내·해외 공통). 도보 약 15~20분 */
 export const WALK_FIRST_MAX_KM = 1.0;
 
 export type AttemptPlan = { ok: true; domestic: boolean; attempts: Attempt[] } | { ok: false; message: string };
-
-const KR_WALK_UNSUPPORTED =
-  "국내 도보 이동시간은 현재 키로 조회할 수 없어요. 카카오모빌리티 도보 API(제휴 계약) 또는 TMAP 보행자 경로 API 키가 필요해요.";
-const KR_TRANSIT_DISABLED =
-  "국내 대중교통 이동시간은 기본으로 꺼져 있어요. Google 대중교통(TRAVEL_GOOGLE_TRANSIT_KR=1, Google 지도와 함께 표시할 때만) 또는 ODsay 같은 국내 대중교통 API 키가 필요해요.";
 
 export function planAttempts(from: LatLng, to: LatLng, mode: TravelModeRequest, config: TravelConfig): AttemptPlan {
   const domestic = isDomestic(from) && isDomestic(to);
   const google = (m: GoogleMode): Attempt => ({ provider: "google", mode: m });
   const kakao: Attempt = { provider: "kakao" };
+  const kakaoTransit: Attempt = { provider: "kakao_transit" };
+  const kakaoWalk: Attempt = { provider: "kakao_walk" };
+  const walkFirst = distanceKm(from, to) <= WALK_FIRST_MAX_KM;
 
   if (domestic) {
     switch (mode) {
       case "walk":
-        return { ok: false, message: KR_WALK_UNSUPPORTED };
+        return { ok: true, domestic, attempts: [kakaoWalk] };
       case "transit":
-        return config.googleTransitInKorea
-          ? { ok: true, domestic, attempts: [google("TRANSIT")] }
-          : { ok: false, message: KR_TRANSIT_DISABLED };
+        return { ok: true, domestic, attempts: [kakaoTransit] };
       case "car":
         return { ok: true, domestic, attempts: [kakao] };
       default:
-        return { ok: true, domestic, attempts: config.googleTransitInKorea ? [google("TRANSIT"), kakao] : [kakao] };
+        return { ok: true, domestic, attempts: walkFirst ? [kakaoWalk, kakaoTransit, kakao] : [kakaoTransit, kakao] };
     }
   }
   switch (mode) {
@@ -63,8 +65,7 @@ export function planAttempts(from: LatLng, to: LatLng, mode: TravelModeRequest, 
       return {
         ok: true,
         domestic,
-        attempts:
-          distanceKm(from, to) <= WALK_FIRST_MAX_KM
+        attempts: walkFirst
             ? [google("WALK"), google("TRANSIT"), google("DRIVE")]
             : [google("TRANSIT"), google("DRIVE")],
       };

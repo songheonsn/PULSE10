@@ -4,7 +4,7 @@
  *
  * 구조
  * - 실제 이동 계산은 TravelLegProvider가 맡는다. 화면·계산 로직은 getTravelLeg / getTravelLegs만 부른다.
- * - 연결된 제공자는 remoteTravelLegProvider다. 서버 /api/travel/legs가 카카오모빌리티(국내 자동차)·
+ * - 연결된 제공자는 remoteTravelLegProvider다. 서버 /api/travel/legs가 카카오맵(국내 대중교통)·카카오모빌리티(국내 자동차, 대중교통 경로 없음일 때)·
  *   Google Routes(해외)를 부른다. 비밀 키는 서버 환경 변수에만 있다.
  * - getTravelLeg(구간 하나, 실제 출발 시각): 확정 일정과 F-13 수동 재계산. quality "exact"
  * - getTravelLegs(여러 구간 한 번에): F-05·F-14 계획 단계. quality "plan"(시각에 덜 민감한 값으로 호출 수·비용을 줄인다)
