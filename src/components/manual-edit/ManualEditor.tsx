@@ -1,14 +1,14 @@
 /**
  * S5 동선 직접 수정 (F-12·F-13).
  *
- * 편집할 초안은 화면 사이 초안 저장소(sessionStorage)에서 읽고, 일정이 없으면 부산 샘플을 쓴다.
+ * 편집할 초안은 화면 사이 초안 저장소(sessionStorage)에서 읽고, 일정이 없으면 S3로 안내한다.
  * 수정할 때마다 applyManualEdit를 부르고, 성공하면 결과 초안으로 바꾼다.
  * 성공하면 바뀐 순서·시각을 일정에 바로 반영하고 화면에 따로 안내 문구를 띄우지 않는다(화면 낭독기용 안내만 둔다).
  * 실패하면 이전 초안을 그대로 두고 오류 문구를 보여준다. 계산 중에는 다음 수정을 막는다.
  * 다른 날로 옮기면 도착한 날을 열어 결과를 보여준다(출발한 날도 다시 계산된다).
  *
  * '수정 완료'는 현재 초안을 초안 저장소에 쓰고 S6(/trip/result?from=manual)으로 간다.
- * '← 일정 확인'은 S3(/)로 돌아간다. '수정 완료' 전의 변경은 저장소에 쓰지 않으므로, 바꾼 것이 있으면
+ * '← 일정 확인'은 S3(/trip/review)로 돌아간다. '수정 완료' 전의 변경은 저장소에 쓰지 않으므로, 바꾼 것이 있으면
  * 버리고 갈지 확인한다(S4와 같은 방식). 바꿨다가 원래대로 되돌렸으면 묻지 않는다.
  * 계산 중이거나 '수정 완료'로 S6에 가는 중에는 '← 일정 확인'·'수정 완료'·수정을 모두 막는다.
  */
@@ -21,7 +21,6 @@ import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { DRAFT_KEY, parseDraft, saveCurrentDraft } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
 import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
-import { busanSample } from "@/lib/sample";
 import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength, groupByDay } from "@/lib/trip";
 import type { LocalTime, ManualEdit, TripDraft, Uuid } from "@/types";
@@ -37,10 +36,10 @@ const MIN_EDGE_PX = 64;
 /** 넓은 화면에서 넘기기 영역이 차지하는 화면 폭 비율의 최소값 */
 const MIN_EDGE_RATIO = 0.16;
 
-function loadEditingDraft(): { draft: TripDraft; isSample: boolean } {
+/** 고칠 일정. 초안이 없거나 배치된 장소가 없으면 null */
+function loadEditingDraft(): TripDraft | null {
   const stored = parseDraft(sessionStorage.getItem(DRAFT_KEY));
-  if (stored && stored.itinerary_items.length > 0) return { draft: stored, isSample: false };
-  return { draft: busanSample.generatedDraft, isSample: true };
+  return stored && stored.itinerary_items.length > 0 ? stored : null;
 }
 
 /**
@@ -65,7 +64,7 @@ function sameSchedule(a: TripDraft, b: TripDraft): boolean {
 }
 
 export function ManualEditor() {
-  const [loaded, setLoaded] = useState<{ draft: TripDraft; isSample: boolean } | null>(null);
+  const [loaded, setLoaded] = useState<{ draft: TripDraft | null } | null>(null);
   // 이 화면에 들어올 때의 초안. 현재 초안과 날짜·순서·시각이 다르면 '수정 완료' 전의 변경이 있다.
   const [openedDraft, setOpenedDraft] = useState<TripDraft | null>(null);
   const [pending, setPending] = useState(false);
@@ -86,8 +85,8 @@ export function ManualEditor() {
   // sessionStorage는 브라우저에서만 읽을 수 있어 마운트 뒤에 불러온다.
   useEffect(() => {
     const initial = loadEditingDraft();
-    setLoaded(initial);
-    setOpenedDraft(initial.draft);
+    setLoaded({ draft: initial });
+    setOpenedDraft(initial);
   }, []);
 
   const draft = loaded?.draft ?? null;
@@ -129,7 +128,7 @@ export function ManualEditor() {
   );
 
   async function runEdit(edit: ManualEdit, done: string, showDayNo?: number): Promise<boolean> {
-    if (!loaded || pendingRef.current || leavingRef.current) return false;
+    if (!loaded?.draft || pendingRef.current || leavingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
@@ -141,7 +140,7 @@ export function ManualEditor() {
         setStatus("");
         return false;
       }
-      setLoaded({ ...loaded, draft: result.draft });
+      setLoaded({ draft: result.draft });
       if (showDayNo !== undefined) setSelectedDayNo(showDayNo);
       setStatus(done);
       return true;
@@ -203,6 +202,19 @@ export function ManualEditor() {
     router.push(resultPath("manual"));
   }
 
+  if (loaded && !loaded.draft) {
+    return (
+      <main className="page">
+        <div className="notice" role="status">
+          <p>순서와 시간을 고칠 일정이 없어요. 일정 확인에서 여행을 먼저 확인해 주세요.</p>
+          <Link href={TRIP_REVIEW_PATH} className="primary-button">
+            일정 확인으로 가기
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
   if (!draft || !selectedDay) {
     return (
       <main className="page">
@@ -214,7 +226,6 @@ export function ManualEditor() {
   const { trip } = draft;
   return (
     <main className="page">
-      {loaded?.isSample && <p className="sample-note">샘플 데이터 · docs/examples/busan-trip.json</p>}
       <header className="trip-header">
         <Link href={TRIP_REVIEW_PATH} className="back-link" aria-disabled={busy || undefined} onClick={handleBack}>
           ← 일정 확인

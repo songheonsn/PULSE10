@@ -7,7 +7,7 @@
  *
  * '동선 만들기'는 generateItinerary(F-05 계산 + F-04 핀 포함 확인)를 부른다.
  * - 담은 장소가 없으면 누를 수 없다. 계산 중에는 다시 누르거나 담기·삭제·핀 변경을 할 수 없다.
- * - 성공하면 결과 초안을 초안 저장소에 쓰고 S3(/)로 간다. S3는 저장소의 이 초안을 보여준다.
+ * - 성공하면 결과 초안을 초안 저장소에 쓰고 S3(/trip/review)로 간다. S3는 저장소의 이 초안을 보여준다.
  * - 실패하면 담은 목록과 핀을 그대로 두고 오류와 다시 시도 방법을 보여준다.
  */
 import Link from "next/link";
@@ -21,12 +21,10 @@ import { ROUTING_UNAVAILABLE_MESSAGE } from "@/lib/itinerary/auto-itinerary";
 import { getListedMarkers } from "@/lib/map";
 import { generateItinerary } from "@/lib/rebuild/generate-itinerary";
 import { isDevelopmentTravelProvider } from "@/lib/routing/travel-leg";
+import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { getListedPlaces } from "@/lib/trip";
 import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
 import type { Place, ScheduleErrorCode, ScheduleResult, TripDraft, Uuid } from "@/types";
-
-/** S3 일정 확인 */
-const REVIEW_PATH = "/";
 
 type GenerateState =
   | { status: "idle" }
@@ -88,7 +86,7 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
       // 실제 결과 초안을 화면 사이 초안 저장소에 두고 S3에서 연다. 이동하는 동안에도 버튼과 편집을 막아 둔다.
       saveCurrentDraft(result.draft);
       setGenerate({ status: "leaving" });
-      router.push(REVIEW_PATH);
+      router.push(TRIP_REVIEW_PATH);
       return;
     }
     // 실패: 담은 목록·핀(draft)은 그대로 둔다.
