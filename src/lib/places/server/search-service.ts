@@ -93,12 +93,13 @@ export async function searchCitiesOnServer(query: string, sessionToken: string |
       const overseas = google.status === "ok" ? google.value : [];
       const merged = [...domestic, ...(domestic.length > 0 ? overseas.filter((item) => !isKoreanSuggestion(item)) : overseas)];
       const items = merged.slice(0, 10);
-      if (failures.length > 0 && items.length === 0) return { items, complete: false, failure: failures[0].reason ?? new Error("unknown provider failure") };
-      return { items, complete: failures.length === 0 };
+      if (failures.length > 0 && items.length === 0) return { kind: "failed", reason: failures[0].reason };
+      return { kind: "items", items, complete: failures.length === 0 };
     },
-    (outcome) => outcome.complete,
+    // 동시에 기다리던 요청은 같은 결과(실패 포함)를 받지만, 캐시에는 모든 제공자가 정상일 때만 남긴다.
+    (outcome) => outcome.kind === "items" && outcome.complete,
   );
-  if (result.failure !== undefined) throw toRetryableError(result.failure);
+  if (result.kind === "failed") throw toRetryableError(result.reason);
   return result.items;
 }
 
@@ -106,13 +107,14 @@ type Settled<T> = { status: "ok"; value: T } | Failed | { status: "skipped" };
 type Failed = { status: "failed"; reason: unknown };
 const SKIPPED: Settled<never> = { status: "skipped" };
 
-interface CitySearchOutcome {
-  items: CitySearchItem[];
-  /** 설정된 제공자가 모두 정상 응답했을 때만 true. false면 캐시하지 않는다. */
-  complete: boolean;
-  /** 실패한 제공자가 있고 보여 줄 후보가 없을 때의 원인 */
-  failure?: unknown;
-}
+/**
+ * 여행지 검색 한 번의 결과.
+ * - items: 보여 줄 후보. complete는 설정된 제공자가 모두 정상 응답했을 때만 true이고, false면 캐시하지 않는다.
+ * - failed: 실패한 제공자가 있고 보여 줄 후보가 없다. 캐시하지 않고 재시도 오류로 바꾼다.
+ */
+type CitySearchOutcome =
+  | { kind: "items"; items: CitySearchItem[]; complete: boolean }
+  | { kind: "failed"; reason: unknown };
 
 function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
   return promise.then(
