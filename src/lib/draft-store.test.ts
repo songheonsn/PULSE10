@@ -211,6 +211,7 @@ describe("QuotaExceededError: 저장 공간 부족", () => {
     const session = storageFailureMessage("quota", "sessionStorage");
     const local = storageFailureMessage("quota", "localStorage");
     assert.match(session, /새 탭/);
+    assert.match(session, /옮겨지지 않아요/);
     assert.match(local, /사이트 데이터/);
     assert.match(local, /내 일정에 저장한 여행도 함께 지워져요/);
     assert.doesNotMatch(session + local, /탭을 닫/);
