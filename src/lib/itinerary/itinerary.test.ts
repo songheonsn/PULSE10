@@ -298,6 +298,24 @@ describe("최종 확정 단계의 경로 없음 (리뷰 1·5)", () => {
     assert.deepEqual(valid, snapshot, "마지막 유효 일정을 바꾸지 않는다");
   });
 
+  for (const position of ["첫", "가운데", "마지막"] as const) {
+    test(`비핀 5곳 하루: ${position} 장소에서만 확정 경로가 없으면 그 장소만 빼고 4곳 (PR #29 리뷰 의견 1)`, async () => {
+      const cafes = scatteredPlaces(5, BUSAN, 1, 0).map((p) => ({ ...p, category: "카페" })); // 60분씩, 하루에 5곳
+      const five = makeDraft(cafes, { ...BUSAN_TRIP, end: BUSAN_TRIP.start });
+      const { deps } = service();
+      const normal = assertValid(five, await computeAutoItinerary(five, deps));
+      const order = normal.itinerary_items.sort((a, b) => a.seq - b.seq);
+      assert.equal(order.length, 5, "시험 전제: 정상이면 5곳 모두 들어간다");
+      const victimItem = position === "첫" ? order[0] : position === "가운데" ? order[2] : order[4];
+      const victim = placeOf(normal, victimItem.trip_place_id);
+      const exact = exactStage(deps.travelLeg!, { noRoute: (f, t) => samePoint(f, victim) || samePoint(t, victim) });
+      const draft = assertValid(five, await computeAutoItinerary(five, { ...deps, travelLeg: exact.leg }));
+      assert.equal(draft.itinerary_items.length, 4);
+      assert.ok(!draft.itinerary_items.some((i) => i.trip_place_id === victimItem.trip_place_id));
+      assert.deepEqual(exact.duplicates(), []);
+    });
+  }
+
   test("핀과 비핀 사이 경로가 없으면 비핀을 뺀다 (핀이 출발지여도)", async () => {
     const places: FixturePlace[] = [
       { name: "핀", lat: BUSAN.lat, lng: BUSAN.lng, pinned: true },

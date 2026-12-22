@@ -562,10 +562,10 @@ async function finalizeDay(
       leave = arrive + node.stay;
     }
     if (noRouteAt !== -1) {
-      // 앞 장소 → 이 장소 경로가 없다. 비핀인 쪽(도착지 우선)을 빼고 다시 계산한다. 둘 다 핀이면 실패.
+      // 앞 장소 → 이 장소 경로가 없다. 원인인 쪽을 골라 빼고 다시 계산한다. 둘 다 핀이면 실패.
       const from = route[noRouteAt - 1];
       const to = route[noRouteAt];
-      const drop = !nodes[to].pinned ? to : !nodes[from].pinned ? from : null;
+      const drop = await chooseNoRouteDrop(nodes, route, noRouteAt, `${date}T${addMinutes("00:00", leave)}`, session);
       if (drop === null) {
         throw new PlanningError(
           `핀 장소 ${describe([nodes[from], nodes[to]])} 사이의 이동 경로를 찾지 못해 ${dayNo}일차에 함께 넣지 못했어요.`,
@@ -586,6 +586,30 @@ async function finalizeDay(
       : candidates.reduce((a, b) => (nodes[b].stay > nodes[a].stay ? b : a));
     route = route.filter((i) => i !== drop);
   }
+}
+
+/**
+ * 확정 단계에서 route[k-1] → route[k] 경로가 없을 때 뺄 장소. 핀은 빼지 않는다(둘 다 핀이면 null).
+ * 둘 다 비핀이면 어느 쪽이 원인인지 본다. 출발지에서 그다음 장소(route[k+1])로 가는 경로도 없으면 출발지가 원인
+ * (예: 그날 첫 장소에서만 나가는 길이 없음)이므로 출발지를 빼고, 있으면 도착지를 뺀다. 확인 조회는 같은 출발 시각이라
+ * 다시 계산할 때 세션에서 그대로 재사용된다. 다음 장소가 없으면 도착지를 뺀다.
+ */
+async function chooseNoRouteDrop(
+  nodes: Node[],
+  route: number[],
+  k: number,
+  departure: string,
+  session: LegSession,
+): Promise<number | null> {
+  const from = route[k - 1];
+  const to = route[k];
+  if (nodes[from].pinned && nodes[to].pinned) return null;
+  if (nodes[from].pinned) return to;
+  if (nodes[to].pinned) return from;
+  const next = route[k + 1];
+  if (next === undefined) return to;
+  const probe = await session.get(pointOf(nodes[from]), pointOf(nodes[next]), departure);
+  return probe === null ? from : to;
 }
 
 /**

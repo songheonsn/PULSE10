@@ -47,6 +47,7 @@
 - 국내 도보·대중교통은 현재 키로 조회할 수 없어 추정하지 않습니다(도보: TMAP 보행자 API 또는 카카오모빌리티 제휴, 대중교통: ODsay 등 또는 Google 지도와 함께 표시할 때 `TRAVEL_GOOGLE_TRANSIT_KR=1`).
 - 키 없이 화면을 맞춰 볼 때는 `TRAVEL_TIME_PROVIDER=dev`를 명시합니다. 이때 화면에 '개발용 어림값'이 표시됩니다. 설정을 바꾸면 `npm run dev`를 다시 시작합니다.
 - 이동시간 결과는 약관상 캐시하지 않습니다. 하루 과금 단위 상한(`TRAVEL_TIME_DAILY_UNITS`, 기본 5000)과 분당 요청 제한이 있습니다. 변수 설명은 [.env.example](.env.example)을 봅니다.
+- 배포(Vercel 등 프록시 하나 뒤)할 때는 `TRAVEL_TIME_TRUSTED_PROXY_HOPS=1`을 넣습니다. 기본값 0이면 위조할 수 있는 IP 헤더를 믿지 않아 IP별 제한이 꺼지고 서버 전체 제한만 남습니다.
 
 ## 문서
 
