@@ -22,6 +22,7 @@ import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
 import { DayTimeline } from "@/components/trip/DayTimeline";
 import { RegionTripMap } from "@/components/trip/RegionTripMap";
+import { describeDayHours } from "@/lib/day-hours";
 import { getDayMarkers } from "@/lib/map";
 import { EDIT_RETURN_PATH, type EditSource } from "@/lib/edit-result/routes";
 import { TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
@@ -94,9 +95,9 @@ function EditResult({ draft, source }: { draft: TripDraft; source: EditSource | 
           <li>{trip.party_size}명</li>
           <li>장소 {listed.length}곳</li>
           <li>핀 {pinCount}곳</li>
-          <li>
-            하루 {trip.day_start_time}–{trip.day_end_time}
-          </li>
+          {describeDayHours(trip).map((text) => (
+            <li key={text}>{text}</li>
+          ))}
         </ul>
       </header>
 

@@ -49,7 +49,7 @@ export interface PlaceCountTotals {
   travel_minutes: number;
   wait_minutes: number;
   free_minutes: number;
-  /** 방문이 없는 날 수 */
+  /** 방문이 없는 날 수. 도착·출발 때문에 넣을 시간이 없는 날은 빼고 센다 */
   empty_days: number;
 }
 
@@ -57,7 +57,7 @@ export interface PlaceCountSummary {
   version: typeof SUMMARY_VERSION;
   /** 출발일과 마지막 날을 포함한 여행 일수 */
   day_count: number;
-  /** 하루 활동 가능 분 (11:00~17:00이면 360) */
+  /** 하루 활동 가능 분 (10:00~18:00이면 480). 날마다 다르면 가장 긴 날의 값 */
   day_window_minutes: number;
   /** 담은 장소 수 */
   listed_count: number;

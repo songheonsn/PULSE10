@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { DayTabItem } from "@/components/trip/DayTabs";
+import { getDayWindow } from "@/lib/day-hours";
 import type { DaySchedule, TimelineEntry } from "@/lib/trip";
 import { TRAVEL_MODE_LABEL } from "@/lib/trip";
 import { DOMESTIC_TRANSIT_NOTICE, hasDomesticTransitLeg } from "@/lib/routing/transit-notice";
@@ -207,8 +208,8 @@ export function EditableDay(props: EditableDayProps) {
                         name="arrive_time"
                         className="text-input"
                         defaultValue={item.arrive_time}
-                        min={trip.day_start_time}
-                        max={trip.day_end_time}
+                        min={getDayWindow(trip, day.day_no).start}
+                        max={getDayWindow(trip, day.day_no).end}
                         required
                         autoFocus
                       />

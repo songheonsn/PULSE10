@@ -9,7 +9,7 @@
  * 운영시간을 모르는 장소는 "unknown"으로 두고 지어내지 않는다.
  */
 import { MIN_STAY_MINUTES, defaultStayMinutes } from "@/lib/itinerary/plan-itinerary";
-import { toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
+import { dayWindowMinutes, toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
 import { getDayCount } from "@/lib/trip";
 import type { Place, Trip, TripDraft } from "@/types";
 import {
@@ -39,10 +39,11 @@ export function cleanCategory(category: string): string {
  */
 function hoursConstraintOf(trip: Trip, place: Place, dayCount: number): HoursConstraint {
   if (!place.opening_hours) return "none";
-  const dayStart = toMinutes(trip.day_start_time);
-  const dayEnd = toMinutes(trip.day_end_time);
-  // 요일은 7일마다 반복되므로 앞의 7일만 보면 된다.
-  for (let dayNo = 1; dayNo <= Math.min(dayCount, 7); dayNo++) {
+  // 첫날·마지막 날은 시간이 다를 수 있으므로 앞의 8일과 마지막 날을 본다(그 사이는 요일이 반복된다).
+  const dayNos = new Set([...Array.from({ length: Math.min(dayCount, 8) }, (_, i) => i + 1), dayCount]);
+  for (const dayNo of dayNos) {
+    const { start: dayStart, end: dayEnd } = dayWindowMinutes(trip, dayNo);
+    if (dayEnd - dayStart < MIN_STAY_MINUTES) continue;
     const ranges = place.opening_hours[weekdayOfDay(trip, dayNo)];
     if (ranges === undefined) return "none";
     const fits = ranges.some((r) => {
@@ -69,7 +70,12 @@ function limitCategories(sorted: { category: string; count: number }[]): { categ
 export function buildPlaceCountSummary(draft: TripDraft): PlaceCountSummary {
   const { trip } = draft;
   const dayCount = getDayCount(trip.start_date, trip.end_date);
-  const window = toMinutes(trip.day_end_time) - toMinutes(trip.day_start_time);
+  const windowOf = (dayNo: number) => {
+    const { start, end } = dayWindowMinutes(trip, dayNo);
+    return Math.max(0, end - start);
+  };
+  // 서버 검증이 날짜별 분의 상한으로 쓰므로 가장 긴 날의 값을 보낸다.
+  const window = Math.max(1, windowOf(1), windowOf(dayCount), dayCount > 2 ? windowOf(2) : 0);
   const placeById = new Map(draft.places.map((p) => [p.id, p]));
   const listed = draft.trip_places.flatMap((tp) => {
     const place = placeById.get(tp.place_id);
@@ -104,12 +110,13 @@ export function buildPlaceCountSummary(draft: TripDraft): PlaceCountSummary {
       const span = toMinutes(last.arrive_time) + last.stay_minutes - first;
       wait = Math.max(0, span - stay - travel);
     }
-    const free = Math.max(0, window - stay - travel - wait);
+    const free = Math.max(0, windowOf(dayNo) - stay - travel - wait);
     totals.stay_minutes += stay;
     totals.travel_minutes += travel;
     totals.wait_minutes += wait;
     totals.free_minutes += free;
-    if (dayItems.length === 0) totals.empty_days += 1;
+    // 도착·출발 때문에 넣을 시간이 없는 날은 빈 날로 세지 않는다.
+    if (dayItems.length === 0 && windowOf(dayNo) >= MIN_STAY_MINUTES) totals.empty_days += 1;
     if (dayNo <= MAX_DAY_DETAILS) {
       days.push({
         day_no: dayNo,

@@ -91,6 +91,8 @@ describe("다시 입력할 때 채울 값", () => {
       start_date: "2026-12-18",
       end_date: "2026-12-20",
       party_size: 2,
+      first_day_start_time: "",
+      last_day_end_time: "",
     });
   });
 
