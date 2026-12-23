@@ -93,6 +93,38 @@ describe("하루 시간 자동 결정", () => {
 describe("첫날 시작·마지막 날 종료", () => {
   const hours = { first_day_start_time: "15:00", last_day_end_time: "13:00" };
 
+  test("늦게 시작하는 첫날은 종료를 늦춰 비지 않게 한다", async () => {
+    const draft = await generate(withHours(makeDraft(cafes(3).map((p) => ({ ...p, category: "한식" })), TRIP), { first_day_start_time: "18:30" }));
+    assert.equal(windowOf(draft), "10:00-18:00");
+    assert.equal(draft.itinerary_items.length, 3);
+    assert.ok(draft.itinerary_items.some((i) => i.day_no === 1));
+    assert.deepEqual(describeDayHours(draft.trip), ["하루 10:00–18:00", "첫날 18:30부터 21:30까지"]);
+    // S5에서 2일차 장소를 첫날 저녁으로 옮길 수 있다.
+    const second = draft.itinerary_items.find((i) => i.day_no === 2)!;
+    const moved = await applyManualEditWith(draft, { kind: "move", trip_place_id: second.trip_place_id, to_day_no: 1, to_seq: 2 }, tenMinutes);
+    assert.equal(moved.ok, true);
+  });
+  test("늦춘 종료는 22:00까지, 사용자가 넣은 종료는 그대로", () => {
+    const end = (hours: Partial<Trip>, trip = TRIP) => getDayWindow(withHours(makeDraft([], trip), { day_end_time: "18:00", ...hours }).trip, 1).end;
+    assert.deepEqual(["14:00", "15:00", "16:00", "20:00", "21:30", "22:00"].map((t) => end({ first_day_start_time: t })), ["18:00", "18:00", "19:00", "22:00", "22:00", "18:00"]);
+    assert.equal(end({ first_day_start_time: "18:30", last_day_end_time: "20:00" }, ONE_DAY), "20:00");
+  });
+  test("운영시간을 모르는 저녁 핀은 넣고, 휴무라고 안내하지 않는다", async () => {
+    const [pin] = cafes(1, 1);
+    for (const category of ["전망대", "야시장"]) {
+      const draft = await generate(withHours(makeDraft([{ ...pin, category }], ONE_DAY), { first_day_start_time: "18:30" }));
+      assert.equal(draft.itinerary_items[0].arrive_time, "18:30", category);
+    }
+    // 어림 시간(18시) 안에 핀을 다 넣지 못해도 저녁까지 쓴다.
+    const many = cafes(7, 1).map((p) => ({ ...p, category: "전망대" }));
+    assert.equal((await generate(makeDraft(many, ONE_DAY))).itinerary_items.length, 7);
+    const short = withHours(makeDraft([{ ...pin, category: "전망대" }], ONE_DAY), { first_day_start_time: "18:30", last_day_end_time: "18:45" });
+    const result = await computeAutoItinerary(short, { travelLeg: tenMinutes, assessPlaceCount: null });
+    assert.ok(!result.ok && !result.message.includes("휴무") && result.message.includes("여행 시간이 짧아"));
+    // 휴무를 아는 핀은 지금처럼 휴무로 안내한다.
+    const closed = await computeAutoItinerary(makeDraft([{ ...pin, opening_hours: { mon: [] } }], ONE_DAY), { travelLeg: tenMinutes, assessPlaceCount: null });
+    assert.ok(!closed.ok && closed.message.includes("휴무"));
+  });
   test("그날만 사용자가 넣은 시각을 쓴다", async () => {
     const draft = await generate(withHours(makeDraft(cafes(8), { ...TRIP, end: "2026-12-23" }), hours));
     assert.equal(draft.itinerary_items.length, 8);
@@ -129,8 +161,8 @@ describe("첫날 시작·마지막 날 종료", () => {
     assert.ok(findRebuildProblem(input, withHours(output, { day_end_time: "23:00" })));
   });
   test("표시 문구", () => {
-    const { trip } = withHours(makeDraft([], TRIP), hours);
-    assert.deepEqual(describeDayHours(trip), ["하루 11:00–17:00", "첫날 15:00부터", "마지막 날 13:00까지"]);
+    const { trip } = withHours(makeDraft([], TRIP), { ...hours, first_day_start_time: "14:00" });
+    assert.deepEqual(describeDayHours(trip), ["하루 11:00–17:00", "첫날 14:00부터", "마지막 날 13:00까지"]);
     assert.deepEqual(describeDayHours(makeDraft([], TRIP).trip), ["하루 11:00–17:00"]);
   });
 });

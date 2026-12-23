@@ -9,6 +9,7 @@
  *   첫날 시작·마지막 날 종료는 사용자가 넣은 시각이 있으면 그 값을 쓴다.
  * - 알려진 운영시간 안에서 머물고, 알려진 휴무일([])에는 배치하지 않는다. 문을 열기 전이면 여는 시각까지 기다린다.
  *   운영시간 정보가 없는 요일·장소는 배치를 막지 않되, 10:00~20:00(박물관·궁·공원·시장 등은 10:00~18:00) 안에만 넣는다.
+ *   이 어림 시간 때문에 핀을 넣지 못하면 핀에는 적용하지 않는다(모르는 정보를 이유로 핀을 빼거나 실패하지 않는다).
  *
  * 알고리즘 (시간 제약이 있는 다중 경로 오리엔티어링 문제를 휴리스틱으로 푼다. 난수를 쓰지 않아 같은 입력이면 같은 결과)
  * 1. 장소별 체류 분(분류 기본값, 운영시간이 짧으면 줄임)과 배치 가능한 날짜를 구한다. 갈 수 있는 날이 없는 핀은 즉시 실패.
@@ -139,18 +140,24 @@ function withAssumedHours(place: Place): Place {
   return { ...place, opening_hours: { ...Object.fromEntries(WEEKDAYS.map((day) => [day, range])), ...place.opening_hours } };
 }
 
-function buildNodes(draft: TripDraft, dayCount: number): Node[] {
+/** relaxPins: 핀에는 어림 운영시간을 쓰지 않는다. 아니어도 어림 시간으로 갈 수 있는 날이 없는 핀에는 쓰지 않는다. */
+function buildNodes(draft: TripDraft, dayCount: number, relaxPins: boolean): Node[] {
   const placeById = new Map(draft.places.map((p) => [p.id, p]));
   return [...draft.trip_places]
     .sort((a, b) => a.list_no - b.list_no)
     .flatMap((tripPlace): Node[] => {
       const original = placeById.get(tripPlace.place_id);
       if (!original) return [];
-      const place = withAssumedHours(original);
-      const windows = Array.from({ length: dayCount }, (_, d) => longestOpenWindow(draft.trip, place, d + 1));
-      const stay = Math.min(defaultStayMinutes(place.category), Math.max(...windows));
-      const days = stay >= MIN_STAY_MINUTES ? windows.flatMap((w, d) => (w >= stay ? [d] : [])) : [];
-      return [{ tripPlace, place, pinned: tripPlace.is_pinned, stay, days }];
+      const pinned = tripPlace.is_pinned;
+      const nodeFor = (place: Place): Node => {
+        const windows = Array.from({ length: dayCount }, (_, d) => longestOpenWindow(draft.trip, place, d + 1));
+        const stay = Math.min(defaultStayMinutes(place.category), Math.max(...windows));
+        const days = stay >= MIN_STAY_MINUTES ? windows.flatMap((w, d) => (w >= stay ? [d] : [])) : [];
+        return { tripPlace, place, pinned, stay, days };
+      };
+      if (pinned && relaxPins) return [nodeFor(original)];
+      const node = nodeFor(withAssumedHours(original));
+      return [pinned && node.days.length === 0 ? nodeFor(original) : node];
     });
 }
 
@@ -669,6 +676,15 @@ function planRoutes(trip: Trip, nodes: Node[], matrix: number[][], dayCount: num
  * 이동 조회 실패는 TravelLegError를 그대로 던진다. 호출부가 ROUTING_UNAVAILABLE로 바꾼다.
  */
 export async function planItinerary(draft: TripDraft, options: PlanItineraryOptions): Promise<ScheduleResult> {
+  const result = await planWithHours(draft, options, false);
+  if (result.ok) return result;
+  // 핀의 운영시간을 모를 때 쓴 어림 시간 때문에 실패했을 수 있으므로, 핀에는 쓰지 않고 한 번 더 계산한다.
+  const pins = new Set(draft.trip_places.filter((tp) => tp.is_pinned).map((tp) => tp.place_id));
+  const guessed = draft.places.some((p) => pins.has(p.id) && WEEKDAYS.some((day) => p.opening_hours?.[day] === undefined));
+  return guessed ? planWithHours(draft, options, true) : result;
+}
+
+async function planWithHours(draft: TripDraft, options: PlanItineraryOptions, relaxPins: boolean): Promise<ScheduleResult> {
   const { trip } = draft;
   const dayCount = getDayCount(trip.start_date, trip.end_date);
   const noRoute = (message: string): ScheduleResult => ({ ok: false, code: "NO_FEASIBLE_ROUTE", message });
@@ -681,7 +697,7 @@ export async function planItinerary(draft: TripDraft, options: PlanItineraryOpti
   // 하루 범위마다 체류 분과 갈 수 있는 날이 달라진다. 장소의 순서(인덱스)는 모든 범위에서 같다.
   const levels = (options.dayWindows ?? DAY_WINDOWS).map((window) => {
     const levelDraft: TripDraft = { ...draft, trip: { ...trip, ...window } };
-    return { draft: levelDraft, nodes: buildNodes(levelDraft, dayCount) };
+    return { draft: levelDraft, nodes: buildNodes(levelDraft, dayCount, relaxPins) };
   });
   const widest = levels[levels.length - 1];
   if (widest.nodes.length !== draft.trip_places.length) {
@@ -689,6 +705,11 @@ export async function planItinerary(draft: TripDraft, options: PlanItineraryOpti
   }
 
   const closedPins = widest.nodes.filter((n) => n.pinned && n.days.length === 0);
+  // 운영시간을 모르는 핀은 휴무라고 말하지 않는다. 남은 이유는 여행의 하루 시간이 짧은 것뿐이다.
+  const unknownPins = closedPins.filter((n) => !n.place.opening_hours);
+  if (unknownPins.length > 0) {
+    return noRoute(`여행 시간이 짧아 핀 장소 ${describe(unknownPins)}을(를) 넣을 수 없어요. ${RETRY_HINT}`);
+  }
   if (closedPins.length > 0) {
     return noRoute(
       `핀 장소 ${describe(closedPins)}은(는) 여행 기간 동안 휴무이거나 하루 시간과 운영시간이 맞지 않아 넣을 수 없어요. ${RETRY_HINT}`,
