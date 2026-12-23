@@ -1,0 +1,90 @@
+# main에 머지(push)되면 타입 검사·테스트를 통과한 경우에만 Vercel 운영(Production)에 배포한다.
+# 빌드는 Vercel 서버에서 하므로 Vercel에 저장된 Production 환경 변수(Sensitive 포함)를 그대로 쓴다.
+# 필요한 저장소 Secrets: VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID (값은 로그에 출력하지 않는다)
+name: Deploy production
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 연달아 머지돼도 배포가 겹치지 않고 순서대로 하나씩 진행한다.
+concurrency:
+  group: vercel-production
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "26" # Vercel 프로젝트의 Node.js 버전(26.x)과 맞춘다
+  VERCEL_CLI_VERSION: "69.8.0"
+  PRODUCTION_URL: https://pulse10-jade.vercel.app
+
+jobs:
+  check:
+    name: 타입 검사·테스트
+    if: github.repository == 'songheonsn/PULSE10'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
+  deploy:
+    name: Vercel 운영 배포
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - name: Secrets 등록 여부 확인
+        run: |
+          missing=""
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::GitHub Actions Secrets가 없습니다:$missing (Settings → Secrets and variables → Actions)"
+            exit 1
+          fi
+
+      # 소스만 올린다(node_modules 없음). 빌드는 Vercel에서 Production 환경 변수로 실행된다.
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Vercel 운영 배포
+        id: deploy
+        run: |
+          url="$(npx --yes "vercel@${VERCEL_CLI_VERSION}" deploy --prod --yes --token "$VERCEL_TOKEN")"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "배포 완료: $url"
+
+      - name: 운영 주소 응답 확인
+        run: |
+          for i in 1 2 3 4 5 6; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' "$PRODUCTION_URL")"
+            if [ "$code" = "200" ]; then echo "운영 주소 응답 200"; exit 0; fi
+            echo "응답 $code, 10초 뒤 다시 확인"; sleep 10
+          done
+          echo "::error::운영 주소가 200으로 응답하지 않습니다: $PRODUCTION_URL"
+          exit 1
+
+      - name: 요약
+        run: |
+          {
+            echo "### Vercel 운영 배포"
+            echo "- 커밋: \`${GITHUB_SHA::7}\`"
+            echo "- 운영 주소: $PRODUCTION_URL"
+          } >> "$GITHUB_STEP_SUMMARY"

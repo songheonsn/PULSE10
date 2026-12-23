@@ -55,6 +55,14 @@
 - 이동시간 결과는 약관상 캐시하지 않습니다. 하루 과금 단위 상한(`TRAVEL_TIME_DAILY_UNITS`, 기본 5000, 모든 API 합계)과 분당 요청 제한이 있습니다. 카카오맵 대중교통·도보는 API별 하루 상한(`TRAVEL_TIME_KAKAO_TRANSIT_DAILY`·`TRAVEL_TIME_KAKAO_WALK_DAILY`, 기본 각 1000, 한국 시간 자정 초기화)을 따로 셉니다. 서버 인스턴스마다 따로 세므로, 인스턴스가 여러 개면 실제 카카오 쿼터보다 많이 부를 수 있습니다. 변수 설명은 [.env.example](.env.example)을 봅니다.
 - 배포(Vercel 등 프록시 하나 뒤)할 때는 `TRAVEL_TIME_TRUSTED_PROXY_HOPS=1`을 넣습니다. 기본값 0이면 위조할 수 있는 IP 헤더를 믿지 않아 IP별 제한이 꺼지고 서버 전체 제한만 남습니다.
 
+## 운영 배포
+
+`main`에 PR이 머지되면 GitHub Actions([deploy-production.yml](.github/workflows/deploy-production.yml))가 타입 검사(`npm run typecheck`)와 테스트(`npm test`)를 돌리고, 둘 다 통과할 때만 Vercel 프로젝트 `pulse10`에 운영 배포합니다(https://pulse10-jade.vercel.app). 실패하면 배포하지 않고 기존 운영 버전이 그대로 남습니다.
+
+- 빌드는 Vercel 서버에서 하므로 Vercel에 저장된 Production 환경 변수를 그대로 씁니다. 키를 바꿀 때는 Vercel 프로젝트 Settings → Environment Variables에서 바꾸고, 저장소에는 넣지 않습니다.
+- 저장소 Settings → Secrets and variables → Actions에 `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`가 있어야 합니다.
+- 진행 상황과 실패 원인은 저장소 Actions 탭의 `Deploy production`에서 봅니다.
+
 ## 문서
 
 현재 저장소의 개발 문서는 아래 순서대로 읽으면 됩니다.
