@@ -34,7 +34,7 @@ MVP 명세에 로그인 방식은 정해져 있지 않다. 기기 단위 익명 
 | `provider_place_id` | 지도 API의 식별자, 단일 제공자 기준 고유 |
 | `name`, `category`, `address` | 문자열 |
 | `lat`, `lng` | 숫자, 위도·경도 |
-| `opening_hours` | 요일별 운영시간 JSON. 예시 형태는 [공통 샘플](examples/busan-trip.json)에 따른다. 알려진 휴무일은 빈 배열, 정보가 없는 요일은 키 생략, 전체 정보가 없으면 null. 시간 범위는 `opens_at`과 `closes_at`을 쓰며, 자정을 넘는 범위는 자정에서 나눠 표준화한다. |
+| `opening_hours` | 요일별 운영시간 JSON. 예시 형태는 [공통 샘플](examples/busan-trip.json)에 따른다. 알려진 휴무일은 빈 배열, 정보가 없는 요일은 키 생략, 전체 정보가 없으면 null. 시간 범위는 `opens_at`과 `closes_at`을 쓰며, 자정을 넘는 범위는 자정에서 나눠 표준화한다. 국내 장소는 동선을 계산할 때 여행 날짜에 맞춰 채운다([연동 규격](contracts.md#국내-장소-운영시간)). |
 | `fetched_at` | 지도 정보 조회 타임스탬프 |
 
 ## trip_places · 여행에 담은 장소

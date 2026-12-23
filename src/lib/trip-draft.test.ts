@@ -122,6 +122,17 @@ describe("같은 여행지에서 날짜만 바꿈", () => {
     assert.equal(next.trip.updated_at, "2026-12-11T00:00:00Z");
   });
 
+  test("기간을 바꾸면 이전 날짜로 계산한 국내 운영시간만 비운다", () => {
+    const draft = busanWithPlaces();
+    const hours = { mon: [] };
+    draft.places[0] = { ...draft.places[0], opening_hours: hours };
+    draft.places[1] = { ...draft.places[1], opening_hours: hours, lat: 35.68, lng: 139.76 };
+    const dates = planTripInfoChange(draft, withInput(draft, { end_date: "2026-12-21" }), opts);
+    assert.deepEqual(dates.kind === "same-trip" && dates.draft.places.map((p) => p.opening_hours), [null, hours]);
+    const party = planTripInfoChange(draft, withInput(draft, { party_size: draft.trip.party_size + 1 }), opts);
+    assert.deepEqual(party.kind === "same-trip" && party.draft.places.map((p) => p.opening_hours), [hours, hours]);
+  });
+
   test("동선을 만든 뒤 기간을 바꾸면 초안의 동선·장소 수 판단만 비우고 장소·핀은 둔다", async () => {
     const draft = await busanGenerated();
     assert.ok(draft.itinerary_items.length > 0);
