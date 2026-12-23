@@ -26,6 +26,8 @@ export const isSeollal = (date: LocalDate) => lunarMonthDay(date) === "1-1";
 export const isChuseok = (date: LocalDate) => lunarMonthDay(date) === "8-15";
 
 const SOLAR_HOLIDAYS = new Set(["01-01", "03-01", "05-05", "06-06", "08-15", "10-03", "10-09", "12-25"]);
+/** 노동절·제헌절은 2026년부터 공휴일이고 대체공휴일도 있다(관공서의 공휴일에 관한 규정, 2026-04-28 개정). */
+const SOLAR_HOLIDAYS_FROM_2026 = new Set(["05-01", "07-17"]);
 /** 일요일과 겹쳐도 대체공휴일이 없는 날 */
 const NO_SUBSTITUTE = new Set(["01-01", "06-06"]);
 
@@ -33,7 +35,12 @@ const isFestival = (date: LocalDate) =>
   [-1, 0, 1].some((n) => isSeollal(shiftDate(date, n)) || isChuseok(shiftDate(date, n)));
 
 function isBaseHoliday(date: LocalDate): boolean {
-  return SOLAR_HOLIDAYS.has(date.slice(5)) || lunarMonthDay(date) === "4-8" || isFestival(date);
+  return (
+    SOLAR_HOLIDAYS.has(date.slice(5)) ||
+    (date >= "2026-01-01" && SOLAR_HOLIDAYS_FROM_2026.has(date.slice(5))) ||
+    lunarMonthDay(date) === "4-8" ||
+    isFestival(date)
+  );
 }
 
 /** 겹쳐서 대체공휴일이 생기는 날. 명절 연휴는 일요일, 나머지는 토·일요일과 겹칠 때 */

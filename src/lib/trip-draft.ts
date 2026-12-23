@@ -5,6 +5,7 @@
  */
 import { DEFAULT_DAY_HOURS } from "./day-hours";
 import type { IsoTimestamp, LocalDate, TripDraft, TripInput, Uuid } from "@/types";
+import { isInSouthKorea } from "./places/region";
 
 /** 입력 칸별 오류 문구. 키가 없으면 그 칸은 유효하다. */
 export type TripInputErrors = Partial<Record<"city" | "start_date" | "end_date" | "party_size" | "first_day_start_time" | "last_day_end_time", string>>;
@@ -235,6 +236,8 @@ export function planTripInfoChange(
         place_count_status: "ok",
         place_count_message: null,
       },
+      // 국내 운영시간은 이전 날짜의 계절·공휴일로 계산한 값이다. 새 날짜로 조회하지 못했을 때 쓰이지 않게 비운다.
+      places: draft.places.map((place) => (isInSouthKorea(place) ? { ...place, opening_hours: null } : place)),
       itinerary_items: [],
     },
   };
