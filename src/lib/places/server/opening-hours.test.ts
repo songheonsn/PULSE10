@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { getOpeningHours, readOpeningHoursRequest } from "./opening-hours-service";
 import { SearchError } from "./providers";
-import { fetchTourHoursText } from "./tour-api";
+import { fetchTourHoursText, resetTourGuard } from "./tour-api";
 
 const realFetch = globalThis.fetch;
 const env = { ...process.env };
@@ -21,6 +21,7 @@ function mockFetch(handler: (url: URL) => Response) {
 }
 beforeEach(() => {
   urls = [];
+  resetTourGuard();
   process.env.TOUR_API_KEY = "test+key/==";
 });
 afterEach(() => {
@@ -44,8 +45,30 @@ describe("관광공사 원문 조회", () => {
     assert.equal(await fetchTourHoursText(place("없는 곳")), null);
     assert.equal(urls.length, 1);
   });
+  it("장날과 운영 기간 필드도 읽는다", async () => {
+    const reply = (type: string, detail: object) =>
+      mockFetch((url) => (url.pathname.endsWith("locationBasedList2") ? body([{ contentid: "7", contenttypeid: type, title: "오일장", addr1: "", dist: "3" }]) : body([detail])));
+    reply("38", { opentime: "", restdateshopping: "", fairday: "4일 / 9일" });
+    assert.deepEqual(await fetchTourHoursText(place("오일장")), { time: "", rest: "", fair_days: "4일 / 9일" });
+    reply("28", { usetimeleports: "10:00~18:00", restdateleports: "", openperiod: "12월~3월" });
+    assert.deepEqual(await fetchTourHoursText(place("오일장")), { time: "10:00~18:00", rest: "", season: "12월~3월" });
+  });
+  it("하루 한도를 넘으면 다시 시도하지 않고, 그 뒤로는 부르지 않는다", async () => {
+    for (const reply of [() => body(null, "22"), () => new Response("<cmmMsgHeader>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</cmmMsgHeader>"), () => new Response("API token quota exceeded", { status: 429 })]) {
+      resetTourGuard();
+      urls = [];
+      mockFetch(reply);
+      for (let i = 0; i < 3; i++) await assert.rejects(fetchTourHoursText(place("한도")), { code: "RATE_LIMITED" });
+      assert.equal(urls.length, 1);
+    }
+  });
+  it("계속 거절당하면 잠시 부르지 않는다", async () => {
+    mockFetch(() => body(null, "23"));
+    for (let i = 0; i < 6; i++) await assert.rejects(fetchTourHoursText(place("거절")), { code: "RATE_LIMITED" });
+    assert.equal(urls.length, 8);
+  });
   it("HTTP 200 오류 응답은 한 번 더 시도한 뒤 예외. 문구에 키가 없다", async () => {
-    mockFetch(() => body(null, "22"));
+    mockFetch(() => body(null, "23"));
     await assert.rejects(fetchTourHoursText(place("한도")), (error: unknown) => {
       assert.ok(error instanceof SearchError && error.code === "RATE_LIMITED");
       assert.ok(!`${error.message}${error.detail}`.includes("test+key"));

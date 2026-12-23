@@ -4,6 +4,7 @@
  * 브라우저 저장소를 쓰지 않는 순수 함수라 서버·클라이언트 어디서나 호출할 수 있다.
  */
 import type { IsoTimestamp, LocalDate, TripDraft, TripInput, Uuid } from "@/types";
+import { isInSouthKorea } from "./places/region";
 
 /** MVP 하루 범위 (docs/schema.md: 11:00, 17:00 고정) */
 export const DAY_START_TIME = "11:00";
@@ -218,6 +219,8 @@ export function planTripInfoChange(
         place_count_status: "ok",
         place_count_message: null,
       },
+      // 국내 운영시간은 이전 날짜의 계절·공휴일로 계산한 값이다. 새 날짜로 조회하지 못했을 때 쓰이지 않게 비운다.
+      places: draft.places.map((place) => (isInSouthKorea(place) ? { ...place, opening_hours: null } : place)),
       itinerary_items: [],
     },
   };

@@ -18,9 +18,9 @@ const show = (hours: OpeningHours | null, day: keyof OpeningHours) =>
 describe("공휴일", () => {
   it("설·추석과 대체공휴일", () => {
     assert.ok(isSeollal("2027-02-07") && isChuseok("2027-09-15") && isSeollal("2026-02-17") && isChuseok("2026-09-25"));
-    const holidays = ["2027-01-01", "2027-02-06", "2027-02-08", "2027-02-09", "2027-05-13", "2027-08-16", "2027-10-04", "2027-10-11", "2027-12-27"];
+    const holidays = ["2027-01-01", "2027-02-06", "2027-02-08", "2027-02-09", "2027-05-13", "2027-08-16", "2026-05-01", "2026-07-17", "2027-05-01", "2027-05-03", "2027-07-19", "2027-10-04", "2027-10-11", "2027-12-27"];
     for (const date of holidays) assert.equal(isKoreanHoliday(date), true, date);
-    for (const date of ["2027-01-04", "2027-02-10", "2027-06-07", "2027-08-17"]) assert.equal(isKoreanHoliday(date), false, date);
+    for (const date of ["2025-05-01", "2025-07-17", "2027-01-04", "2027-02-10", "2027-06-07", "2027-08-17"]) assert.equal(isKoreanHoliday(date), false, date);
   });
 });
 
@@ -56,6 +56,33 @@ describe("관광공사 이용시간 변환", () => {
     assert.equal(show(parse("상시 개방"), "mon"), "00:00-24:00");
     assert.equal(show(parse("08:00~04:00 (마지막 주문 03:00)"), "wed"), "00:00-04:00+08:00-24:00");
   });
+  it("뒤에 붙은 조건은 바로 앞 시간에 적용한다", () => {
+    for (const text of ["10:00~19:00 (평일)<br>10:00~21:00 (주말)", "10:00~19:00 (평일) / 10:00~21:00 (주말)"]) {
+      assert.deepEqual([show(parse(text), "mon"), show(parse(text), "sat")], ["10:00-19:00", "10:00-21:00"], text);
+    }
+    const season = "09:00~18:00 (하절기)<br>09:00~17:00 (동절기)";
+    assert.equal(show(parse(season), "mon"), "09:00-17:00");
+    assert.equal(show(parse(season, "연중무휴", week("2027-07-05")), "mon"), "09:00-18:00");
+    const both = "평일 10:00~18:00 (3월~10월), 10:00~17:00 (11월~2월)";
+    assert.equal(show(parse(both), "mon"), "10:00-17:00");
+    assert.equal(parse(both)?.sat, undefined);
+  });
+  it("시간에 함께 적힌 휴무와 브레이크타임", () => {
+    const closed = parse("10:00~18:00 (월요일 휴무)");
+    assert.deepEqual([closed?.mon, show(closed, "tue")], [[], "10:00-18:00"]);
+    for (const text of ["11:00~21:00 브레이크타임 15:00~17:00", "11:00~21:00 브레이크타임: 15:00~17:00", "11:00~21:00 (15:00~17:00 브레이크타임)"]) {
+      assert.equal(show(parse(text), "mon"), "11:00-15:00+17:00-21:00", text);
+    }
+  });
+  it("장날과 운영 기간이 아니면 휴무", () => {
+    const fair = fromTourHours({ time: "08:00~18:00", rest: "", fair_days: "4일 / 9일 / 14일" }, week());
+    assert.deepEqual([show(fair, "mon"), fair?.tue, show(fair, "sat")], ["08:00-18:00", [], "08:00-18:00"]);
+    const season = (text: string, start?: string) => fromTourHours({ time: "10:00~18:00", rest: "연중무휴", season: text }, week(start));
+    assert.deepEqual([show(season("12월~3월"), "mon"), season("12월~3월", "2027-07-05")?.mon], ["10:00-18:00", []]);
+    assert.deepEqual([season("7.12~8.25")?.mon, show(season("7.12~8.25", "2027-07-12"), "mon")], [[], "10:00-18:00"]);
+    assert.equal(season("봄,여름,가을"), null);
+    assert.equal(show(fromTourHours({ time: "10:00~18:00", rest: "", fair_days: "월-토요일" }, week()), "mon"), "10:00-18:00");
+  });
   it("시설·점포마다 다르거나 모르는 표현이면 정보 없음", () => {
     for (const time of [
       "점포별로 상이함",
@@ -63,6 +90,12 @@ describe("관광공사 이용시간 변환", () => {
       "[공원]<br>상시 개방<br>[물놀이장]<br>10:00~17:00",
       "- 식당 11:00~21:00<br>- 정육점 09:30~21:00",
       "이른새벽~18:00",
+      "11:30~21:00<br>15:00~17:30<br>마지막 주문 20:30",
+      "10:00~18:00 평일",
+      "10:00~18:00 (일몰 시까지)",
+      "11:00~21:00 (준비시간 15:30~16:30)<br>※ 주말에는 준비시간 없이 운영",
+      "09:00~18:00※ 강좌마다 상이하므로 홈페이지 참조",
+      "상시 개방<br>※ 직거래장터 13:00~18:00",
       "",
     ]) {
       assert.equal(parse(time), null, time);
@@ -84,9 +117,23 @@ describe("관광공사 쉬는날 변환", () => {
     assert.deepEqual(parse("10:00~18:00", museum, week("2027-03-08"))?.mon, []);
   });
   it("휴무일을 좁히는 말을 읽지 못하면 휴무로 단정하지 않는다", () => {
-    for (const rest of ["동절기 매주 월요일", "매주 월요일 (7~8월 제외)", "방학 중 매주 월요일", "매월 홀수 주 월요일", "매월 둘째 주 화요일, 수요일"]) {
+    for (const rest of ["동절기 매주 월요일", "매주 월요일 (7~8월 제외)", "방학 중 매주 월요일", "매월 홀수 주 월요일", "매월 둘째 주 화요일, 수요일",
+      "월 2회 휴무", "명절, 월 1회", "홈페이지 참조", "연중무휴 (단, 매주 월요일 민속관 등 일부시설 휴관)", "매주 월요일 / 기관이 정한 날", "법정공휴일 다음날", "설날 / 1월 29일~30일"]) {
       assert.equal(parse("10:00~18:00", rest), null, rest);
     }
+  });
+  it("줄여 쓴 요일", () => {
+    for (const rest of ["매주 월·화요일", "매주 월, 화 휴무", "월·화요일 휴무", "매주 월~화요일"]) {
+      const hours = parse("10:00~18:00", rest);
+      assert.deepEqual([hours?.mon, hours?.tue, show(hours, "wed")], [[], [], "10:00-18:00"], rest);
+    }
+    assert.deepEqual(parse("10:00~18:00", "매주 월")?.mon, []);
+    assert.equal(show(parse("10:00~18:00", "1월, 2월 첫째 월요일", week("2027-03-01")), "tue"), "10:00-18:00");
+  });
+  it("'시설'은 설날이 아니다. 명절만 적으면 앞뒤 날은 확정하지 않는다", () => {
+    assert.equal(parse("10:00~18:00", "시설 점검 시 휴관", week("2027-02-04")), null);
+    const hours = parse("10:00~18:00", "명절", week("2027-02-04"));
+    assert.deepEqual([show(hours, "fri"), hours?.sat, hours?.sun, hours?.mon, show(hours, "tue")], ["10:00-18:00", undefined, [], undefined, "10:00-18:00"]);
   });
   it("1월 1일·설 연휴", () => {
     const newYear = parse("10:00~18:00", "매주 월요일 / 1월 1일 / 설·추석 당일", week("2026-12-28"));
@@ -97,6 +144,15 @@ describe("관광공사 쉬는날 변환", () => {
   it("공휴일과 겹치면 옮기는 휴무는 그날과 다음 날을 확정하지 않는다", () => {
     const hours = parse("10:00~18:00", "매주 월요일 (단, 월요일이 공휴일인 경우 그 다음날 휴관)", week("2027-03-01"));
     assert.deepEqual([hours?.mon, hours?.tue, show(hours, "wed")], [undefined, undefined, "10:00-18:00"]);
+    // 괄호가 없어도 같다. 휴무 요일이 아닌 평일 공휴일은 휴무가 아니다.
+    for (const rest of ["매주 월요일 / 월요일이 공휴일인 경우 다음날 휴관", "매주 월요일, 월요일이 공휴일이면 다음 평일 휴관", "매주 월요일※ 단, 정기휴일이 공휴일과 겹칠 경우 개방하며 다음날 휴관"]) {
+      const moved = parse("10:00~18:00", rest, week("2027-05-10")); // 5/13(목) 부처님오신날
+      assert.deepEqual([moved?.mon, show(moved, "thu"), show(moved, "fri")], [[], "10:00-18:00", "10:00-18:00"], rest);
+    }
+    // 설 연휴(토~화 대체공휴일)와 겹친 월요일 휴무는 연휴가 끝난 수요일로 옮길 수 있다. 1월 1일 휴무는 옮기지 않는다.
+    const long = parse("10:00~18:00", "매주 월요일 (공휴일인 경우 다음의 첫번째 평일) / 1월 1일", week("2027-02-08"));
+    assert.deepEqual([long?.mon, long?.wed, show(long, "thu")], [undefined, undefined, "10:00-18:00"]);
+    assert.deepEqual(parse("10:00~18:00", "매주 월요일 (공휴일인 경우 다음날) / 1월 1일", week("2026-12-28"))?.fri, []);
   });
   it("시간은 몰라도 휴무일은 안다. 여행에 없는 요일은 생략", () => {
     assert.deepEqual(parse("시설별로 상이함", "매주 월요일"), { mon: [] });

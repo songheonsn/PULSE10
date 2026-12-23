@@ -2,7 +2,7 @@
  * 한국관광공사 TourAPI의 이용시간·쉬는날 문장을 places.opening_hours 형태(docs/schema.md)로 바꾼다 (F-02·F-05).
  *
  * 원문은 사람이 쓴 문장이라("[하절기(3월~10월)] 09:00~18:00 (입장마감 17:00)") 아는 표현으로 모두 읽힐 때만 쓴다.
- * 시설마다 시간이 다르거나 모르는 표현이 남으면 추측하지 않고 정보 없음으로 둔다.
+ * 시설마다 시간이 다르거나 읽지 못한 글자가 하나라도 남으면 추측하지 않고 정보 없음(null)으로 둔다.
  * 계절·공휴일에 따라 달라지므로 여행 날짜별로 계산한 뒤 요일로 묶는다. 여행에 없는 요일은 키를 생략한다.
  */
 import type { LocalDate, OpeningHours, OpeningTimeRange, Weekday } from "@/types";
@@ -50,6 +50,25 @@ function toLines(html: string): { lines: string[]; notes: string } {
 }
 
 // ─── 공통 표현 ───────────────────────────────────────────────
+
+/** "월·화요일" → "월요일·화요일", "매주 일, 월" → "매주 일요일, 월요일". "1월·2월", "월 2회"는 그대로 둔다. */
+function expandDayNames(text: string): string {
+  const D = `[${KO_DAYS}]`;
+  const full = (names: string) => names.replace(new RegExp(D, "g"), "$&요일");
+  return text
+    .replace(new RegExp(String.raw`(?<![\d가-힣])(${D}(?:\s*[·,/~\-]\s*${D})+)요일`, "g"), (_, names: string) => full(names))
+    .replace(new RegExp(String.raw`매주\s*(${D}(?:\s*[·,/~\-]\s*${D})*)(?![가-힣]|\s*\d)`, "g"), (_, names: string) => `매주 ${full(names)}`);
+}
+
+/** 시간·휴무일을 바꾸지 않는 안내만 true. "강좌에 따라 상이", "주말은 준비시간 없이 운영"은 false */
+function isHarmlessNote(note: string): boolean {
+  const rest = note.replace(new RegExp(LAST_CALL.source.slice(1), "g"), "").trim();
+  if (!/[가-힣\d]/.test(rest)) return true;
+  return (
+    /전화|홈페이지|예약|문의|참조|재료\s*소진|기상|날씨|우천/.test(rest) &&
+    !/\d|휴[무관업장점]|요일|평일|주[중말]|휴일|명절|제외|없이|준비|브레이크|상이|다르|다름|변동|[하동]절기/.test(rest)
+  );
+}
 
 const TIME = String.raw`\d{1,2}:\d{2}`;
 const RANGE = String.raw`${TIME}\s*[~\-–]\s*(?:익일|다음\s*날|새벽)?\s*${TIME}`;
@@ -114,11 +133,11 @@ const MEAL = String.raw`(?:(?:점심|저녁|식사|음료|음식|브런치)\s*)?
 const LAST_WORD = String.raw`(?:(?:마지막|최종)\s*(?:주문|입장)|라스트\s*오더|(?:입장|매표|이용|주문|발권|관람)\s*마감)`;
 const CLOCK = String.raw`(?:${TIME}|\d{1,2}시(?:\s*\d{1,2}분)?)`;
 const LAST_CALL = new RegExp(
-  String.raw`^(?:${MEAL}${LAST_WORD}\s*(?:시간)?\s*:?\s*${MEAL}${CLOCK}(?:\s*[,/]\s*${MEAL}${CLOCK})*|${CLOCK}\s*${LAST_WORD})`,
+  String.raw`^(?:${MEAL}${LAST_WORD}\s*(?:시간)?\s*:?\s*${MEAL}${CLOCK}(?:\s*[,/]\s*${MEAL}${CLOCK})*|${CLOCK}\s*${LAST_WORD}|${CLOCK}\s*까지\s*입장(?:\s*가능)?)`,
 );
 const BREAK_WORD = String.raw`(?:준비\s*시간|휴게\s*시간|브레이크\s*타임|점심\s*시간)`;
 const BREAK = new RegExp(
-  String.raw`^(?:${BREAK_WORD}\s*:?\s*${RANGE}(?:\s*[,/]\s*${RANGE})*|${RANGE}\s*${BREAK_WORD})`,
+  String.raw`^(?:${BREAK_WORD}\s*:?\s*${RANGE}(?:\s*[,/]\s*${RANGE})*|${RANGE}\s*${BREAK_WORD}(?![\s:(]*${TIME}))`,
 );
 const ALWAYS = /^(?:연중\s*)?(?:상시\s*(?:개방|운영|이용(?:\s*가능)?)|24시간(?:\s*(?:개방|운영|영업))?|연중\s*개방)/;
 const FILLER = /^(?:까지|운영|영업|개방|이용|관람)(?=[\s,/)]|$)/;
@@ -172,13 +191,17 @@ function wholeCondition(text: string): Condition | null {
 interface ParsedTimes {
   rules: Rule[];
   breaks: Rule[];
+  /** 이용시간에 함께 적힌 휴무 문장. 예: "10:00~18:00 (월요일 휴무)" */
+  closed: string[];
 }
 
 /** 이용시간 문장 → 규칙. 하나라도 읽지 못하는 표현이 있으면 null */
 function parseTimes(html: string): ParsedTimes | null {
-  const { lines } = toLines(html);
+  const { lines, notes } = toLines(expandDayNames(html));
+  if (!notes.split(/[\n※]/).every(isHarmlessNote)) return null;
   const rules: Rule[] = [];
   const breaks: Rule[] = [];
+  const closed: string[] = [];
   /** [하절기]·[평일] 같은 묶음 제목. 다음 제목까지 이어진다. */
   let section = emptyCondition();
 
@@ -192,6 +215,15 @@ function parseTimes(html: string): ParsedTimes | null {
     let inline = emptyCondition();
     let hasInline = false;
     let consumed = false;
+    let lineConsumed = false;
+    /** 마지막 조건 뒤에 읽은 시간. 뒤에 붙은 "(평일)"은 여기에 적용한다. */
+    let group: Rule[] = [];
+    let lastCallInGroup = false;
+    const read = (length: number) => {
+      rest = rest.slice(length);
+      consumed = true;
+      lineConsumed = true;
+    };
     const scoped = (range: Range): Rule => ({
       range,
       months: inline.months ?? section.months,
@@ -214,13 +246,15 @@ function parseTimes(html: string): ParsedTimes | null {
         rest = rest.slice(end + 1);
         inline = emptyCondition();
         hasInline = false;
+        group = [];
+        lastCallInGroup = false;
         continue;
       }
 
       const lastCall = LAST_CALL.exec(rest);
       if (lastCall) {
-        rest = rest.slice(lastCall[0].length);
-        consumed = true;
+        lastCallInGroup = true;
+        read(lastCall[0].length);
         continue;
       }
       const pause = BREAK.exec(rest);
@@ -228,10 +262,11 @@ function parseTimes(html: string): ParsedTimes | null {
         for (const text of pause[0].match(new RegExp(RANGE, "g")) ?? []) {
           const range = parseRange(text);
           if (!range) return null;
-          breaks.push(scoped(range));
+          const rule = scoped(range);
+          breaks.push(rule);
+          group.push(rule);
         }
-        rest = rest.slice(pause[0].length);
-        consumed = true;
+        read(pause[0].length);
         continue;
       }
       const always = ALWAYS.exec(rest);
@@ -239,17 +274,38 @@ function parseTimes(html: string): ParsedTimes | null {
       if (always || range) {
         const parsed: Range | null = always ? [0, DAY] : parseRange(range![0]);
         if (!parsed) return null;
-        rules.push(scoped(parsed));
-        rest = rest.slice((always ?? range)![0].length);
-        consumed = true;
+        const rule = scoped(parsed);
+        rules.push(rule);
+        group.push(rule);
+        read((always ?? range)![0].length);
         continue;
       }
       if (rest[0] === "(") {
         const end = rest.indexOf(")");
         if (end < 0) return null;
         const inner = rest.slice(1, end).trim();
-        // 숫자 없는 설명은 시간에 영향을 주지 않는다. 안쪽 표현은 밖에서와 같은 규칙으로 읽는다.
-        rest = (/\d/.test(inner) || wholeCondition(inner) ? inner : "") + " " + rest.slice(end + 1);
+        const after = rest.slice(end + 1);
+        const condition = wholeCondition(inner);
+        if (condition && group.length > 0) {
+          // "10:00~19:00 (평일) / 10:00~21:00 (주말)": 뒤에 붙은 조건은 바로 앞 시간의 것이다.
+          // 준비시간·마지막 주문까지 섞여 있으면 어느 쪽의 조건인지 알 수 없다.
+          if (lastCallInGroup || (group.some((rule) => breaks.includes(rule)) && group.some((rule) => rules.includes(rule)))) return null;
+          for (const rule of group) if (!narrow(rule, condition)) return null;
+          group = [];
+          rest = after;
+        } else if (condition && consumed) {
+          rest = after; // 마지막 주문에만 붙은 조건
+        } else if (/휴[무관업장점]/.test(inner) && !new RegExp(TIME).test(inner)) {
+          // 계절·요일 묶음 안의 휴무는 그 조건에서만 쉬는 것인지 알 수 없다.
+          if (hasInline || section.months || section.days || section.holiday) return null;
+          closed.push(inner);
+          rest = after;
+        } else if (condition || new RegExp(TIME).test(inner)) {
+          rest = `${inner} ${after}`; // 안쪽 표현은 밖에서와 같은 규칙으로 읽는다.
+        } else {
+          if (!isHarmlessNote(inner)) return null;
+          rest = after;
+        }
         continue;
       }
 
@@ -260,6 +316,8 @@ function parseTimes(html: string): ParsedTimes | null {
         inline = fresh;
         hasInline = true;
         consumed = false;
+        group = [];
+        lastCallInGroup = false;
         rest = rest.slice(length);
         continue;
       }
@@ -268,9 +326,21 @@ function parseTimes(html: string): ParsedTimes | null {
       rest = rest.slice(filler[0].length);
     }
     // 조건만 있는 줄은 다음 줄들의 제목이다.
-    if (hasInline && !consumed) enterSection(inline);
+    if (hasInline && !consumed) {
+      if (lineConsumed) return null; // "10:00~18:00 평일"처럼 뒤에 남은 조건
+      enterSection(inline);
+    }
   }
-  return rules.length > 0 ? { rules, breaks } : null;
+  return rules.length > 0 ? { rules, breaks, closed } : null;
+}
+
+/** 이미 읽은 규칙에 조건을 더한다. 같은 종류의 조건이 벌써 있으면 false */
+function narrow(rule: Rule, by: Condition): boolean {
+  if (by.months && (rule.months || rule.unsureMonths.size > 0)) return false;
+  if ((by.days || by.holiday) && (rule.days || rule.holiday)) return false;
+  if (by.months) Object.assign(rule, { months: by.months, unsureMonths: by.unsureMonths });
+  if (by.days || by.holiday) Object.assign(rule, { days: by.days, holiday: by.holiday });
+  return true;
 }
 
 type Match = "yes" | "no" | "unsure";
@@ -305,6 +375,8 @@ function rangesOn(times: ParsedTimes, date: LocalDate): Range[] | null {
   if (holiday && weekday >= 1 && weekday <= 5 && chosen.some((r) => r.days && r.days.size < 7 && !r.holiday)) return null;
 
   let ranges = chosen.map((rule) => rule.range);
+  // "11:30~21:00 / 15:00~17:30"처럼 이름 없이 겹쳐 적은 시간은 준비시간인지 다른 시설인지 알 수 없다.
+  if (ranges.some(([a, b], i) => ranges.some(([c, d], j) => i < j && a < d && c < b && !(a === c && b === d)))) return null;
   for (const pause of times.breaks) {
     if (matches(pause, date, holiday) === "no") continue;
     const [from, to] = pause.range;
@@ -314,13 +386,17 @@ function rangesOn(times: ParsedTimes, date: LocalDate): Range[] | null {
         : ([[start, from], [to, end]] as Range[]).filter(([a, b]) => b > a),
     );
   }
-  return ranges;
+  return ranges.length > 0 ? ranges : null;
 }
 
 // ─── 쉬는날 ──────────────────────────────────────────────────
 
 type Closed = "closed" | "open" | "unsure";
-type ClosedRule = (date: LocalDate) => Closed;
+interface ClosedRule {
+  on: (date: LocalDate) => Closed;
+  /** 요일로 정한 정기휴무. 공휴일과 겹치면 옮길 수 있다. */
+  weekly: boolean;
+}
 
 const ORDINALS: Record<string, number> = { 첫: 1, 둘: 2, 두: 2, 셋: 3, 세: 3, 넷: 4, 네: 4, 다섯: 5 };
 const ORDINAL = String.raw`(?:(?:첫|둘|두|셋|세|넷|네|다섯|[1-5])\s*(?:번째|째)|마지막)(?:\s*주)?`;
@@ -330,13 +406,16 @@ const monthDay = (text: string) => {
   const [m, d] = text.match(/\d+/g)!;
   return `${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
 };
-const when = (test: (date: LocalDate) => boolean, result: Closed = "closed"): ClosedRule => (date) =>
-  test(date) ? result : "open";
+const when = (test: (date: LocalDate) => boolean, result: Closed = "closed", weekly = false): ClosedRule => ({
+  on: (date) => (test(date) ? result : "open"),
+  weekly,
+});
+const weekly = (test: (date: LocalDate) => boolean, result: Closed = "closed") => when(test, result, true);
 const onDays = (days: Set<number>, date: LocalDate) => days.has(toUtc(date).getUTCDay());
 
 /** 앞에서부터 맞는 표현을 지워 가며 읽는다. 순서가 중요하다(좁은 표현이 먼저). */
 const CLOSED_PATTERNS: Array<[RegExp, (text: string) => ClosedRule[]]> = [
-  [/연중\s*무휴/g, () => []],
+  [/연[중증]\s*(?:무휴|개방|운영)/g, () => []],
   [
     new RegExp(String.raw`(?:(?:매월|매달|${MONTHS})\s*)?${ORDINAL}(?:\s*[,/·]\s*${ORDINAL})*\s*${DAY_NAME}`, "g"),
     (text) => {
@@ -345,7 +424,7 @@ const CLOSED_PATTERNS: Array<[RegExp, (text: string) => ClosedRule[]]> = [
       const months = /^\d/.test(text) && /^[^째]*\d월/.test(text) ? parseMonths(text.match(new RegExp(`^${MONTHS}`))![0]) : null;
       const last = text.includes("마지막");
       return [
-        when((date) => {
+        weekly((date) => {
           if (toUtc(date).getUTCDay() !== day || (months && !months.has(Number(date.slice(5, 7))))) return false;
           return (
             nths.has(Math.ceil(Number(date.slice(8)) / 7)) || (last && shiftDate(date, 7).slice(5, 7) !== date.slice(5, 7))
@@ -354,7 +433,7 @@ const CLOSED_PATTERNS: Array<[RegExp, (text: string) => ClosedRule[]]> = [
       ];
     },
   ],
-  [new RegExp(String.raw`격주\s*${DAYS}`, "g"), (text) => [when((date) => onDays(parseDays(text).days!, date), "unsure")]],
+  [new RegExp(String.raw`격주\s*${DAYS}`, "g"), (text) => [weekly((date) => onDays(parseDays(text).days!, date), "unsure")]],
   [
     new RegExp(String.raw`(?:매년\s*)?${MONTH_DAY}\s*~\s*${MONTH_DAY}`, "g"),
     (text) => {
@@ -371,68 +450,128 @@ const CLOSED_PATTERNS: Array<[RegExp, (text: string) => ClosedRule[]]> = [
     new RegExp(String.raw`매년\s*${MONTHS}`, "g"),
     (text) => [when((date) => parseMonths(text.replace("매년", ""))?.has(Number(date.slice(5, 7))) ?? false)],
   ],
+  [/신정/g, () => [when((date) => date.slice(5) === "01-01")]],
+  [/근로자의\s*날|노동절/g, () => [when((date) => date.slice(5) === "05-01")]],
   [
-    /(?:설날?|추석|명절)(?:\s*[·,/]?\s*(?:설날?|추석))*\s*(?:연휴|당일|전날|전일)?(?:\s*(?:및|[,·])\s*(?:연휴|당일|다음\s*날))?/g,
+    /(?<![가-힣])(?:설날?|구정|추석|명절)(?:\s*[·,/]?\s*(?:설날?|구정|추석)(?![가-힣]))*\s*(?:연휴|당일|전날|전일)?(?:\s*(?:및|[,·])\s*(?:연휴|당일|다음\s*날))?/g,
     (text) => {
       const both = text.includes("명절");
+      const near = (date: LocalDate, before: number, after: number) => {
+        for (let n = -after; n <= before; n++) {
+          const day = shiftDate(date, n);
+          if (((both || /설|구정/.test(text)) && isSeollal(day)) || ((both || text.includes("추석")) && isChuseok(day))) return true;
+        }
+        return false;
+      };
       const before = /연휴|전날|전일/.test(text) ? 1 : 0;
       const after = /연휴|다음/.test(text) ? 1 : 0;
-      return [
-        when((date) => {
-          for (let n = -after; n <= before; n++) {
-            const day = shiftDate(date, n);
-            if (((both || text.includes("설")) && isSeollal(day)) || ((both || text.includes("추석")) && isChuseok(day))) return true;
-          }
-          return false;
-        }),
-      ];
+      const rules = [when((date) => near(date, before, after))];
+      // "명절", "설·추석"만 적으면 앞뒤 연휴에도 쉬는지 알 수 없다.
+      if (!/연휴|당일|전날|전일|다음/.test(text)) rules.push(when((date) => near(date, 1, 1), "unsure"));
+      return rules;
     },
   ],
   [/[월화수목금토일]요일을?\s*제외한\s*(?:법정|관공서|국가)?\s*공휴일/g, () => [when(isKoreanHoliday, "unsure")]],
   [/(?:주중|법정|관공서|국가)?\s*공휴일/g, () => [when(isKoreanHoliday)]],
-  [new RegExp(DAYS, "g"), (text) => [when((date) => onDays(parseDays(text).days!, date))]],
+  [new RegExp(DAYS, "g"), (text) => [weekly((date) => onDays(parseDays(text).days!, date))]],
 ];
 
-const CLOSED_CONDITION = /요일|평일|주말|격주|번째|[첫둘셋넷]째|마지막|매월|매달|홀수|짝수|절기|성수기|비수기|방학|제외|상이|\d+\s*(?:월|주)(?!\s*\d)/;
+/** "월요일이 공휴일인 경우 그 다음날 휴관"처럼 공휴일과 겹친 정기휴무를 옮긴다는 문장 */
+const SHIFTED = new RegExp(
+  String.raw`(?:단,?\s*)?(?:(?:매주\s*)?(?:${DAY_NAME}|정기\s*휴[무관]?일|휴[무관]일)[이가은는과와]\s*)?(?:(?:법정|대체)\s*)?공?휴일(?:\s*및\s*대체\s*공휴일)?(?:인|이면|일\s*(?:경우|때|시)|[이과와]\s*겹|에\s*해당|은?\s*제외)([^/]*)`,
+  "g",
+);
+/** 휴무일을 다 읽은 뒤 남아도 되는 말 */
+const CLOSED_FILLER = /(?:기타\s*)?임시\s*휴[무관]일?|(?:정기\s*)?휴[무관업장점]일?|및|[\s/,·.:*\-]/g;
 
-/** 쉬는날 문장 → 판정 함수. 휴무 요일을 다 읽지 못했으면 null */
-function parseClosed(html: string): ClosedRule | null {
-  const { lines, notes } = toLines(html);
+/** 쉬는날 문장 → 판정 함수. 읽지 못한 글자가 남으면 null. 빈 문장은 휴무 안내가 없는 것으로 본다. */
+function parseClosed(html: string): ((date: LocalDate) => Closed) | null {
+  const { lines, notes } = toLines(expandDayNames(html));
   let text = lines.join(" / ");
-  let shifted = /공휴일|휴일/.test(notes);
   if (/\[/.test(text)) return null; // 시설별 휴무
   // "둘째 주 화요일, 수요일"은 뒤 요일이 매주인지 둘째 주인지 알 수 없다.
   if (new RegExp(String.raw`${ORDINAL}\s*${DAY_NAME}\s*[~,·\-]\s*${DAY_NAME}`).test(text)) return null;
+
+  let shifted = false;
   let unreadable = false;
-  text = text.replace(/\(([^)]*)\)/g, (_, inner: string) => {
-    // "(월요일이 공휴일인 경우 다음날 휴관)"은 공휴일과 겹친 휴무일과 그다음 날을 확정하지 않는다.
-    if (/공휴일|휴일/.test(inner)) shifted = true;
-    else if (/설|추석|명절/.test(inner)) return ` ${inner} `;
-    else if (CLOSED_CONDITION.test(inner)) unreadable = true;
-    return " ";
+  const takeShifted = (part: string) =>
+    part.replace(SHIFTED, (_, tail: string) => {
+      shifted = true;
+      if (/\d|설|추석|명절|매주|매월|매달/.test(tail)) unreadable = true; // 뒤에 다른 휴무가 이어진다.
+      return " ";
+    });
+  for (const note of notes.split(/[\n※]/)) if (!isHarmlessNote(takeShifted(note))) unreadable = true;
+  text = text.replace(/\(([^)]*)\)/g, (_, raw: string) => {
+    const inner = takeShifted(raw).trim();
+    if (/^당일\s*포함\s*3일$/.test(inner)) return " 연휴 ";
+    // "(단, 정원 등은 정상 운영)"은 본 시설의 휴무를 바꾸지 않는다.
+    if (/정상\s*운영$/.test(inner) && !/\d|요일|휴일|명절/.test(inner)) return " ";
+    return isHarmlessNote(inner) ? " " : ` ${inner} `;
   });
+  text = takeShifted(text);
 
   const rules: ClosedRule[] = [];
+  let known = !/[가-힣\d]/.test(html);
   for (const [pattern, build] of CLOSED_PATTERNS) {
     text = text.replace(pattern, (found: string) => {
+      known = true;
       rules.push(...build(found));
       return " ";
     });
   }
-  // "동절기 매주 월요일"처럼 휴무일을 좁히는 말을 읽지 못했으면, 여는 날을 휴무로 만들지 않도록 쓰지 않는다.
-  if (unreadable || CLOSED_CONDITION.test(text)) return null;
+  if (unreadable || !known || text.replace(CLOSED_FILLER, "")) return null;
 
-  const base: ClosedRule = (date) => {
-    const results = rules.map((rule) => rule(date));
+  const judge = (date: LocalDate, some: ClosedRule[]): Closed => {
+    const results = some.map((rule) => rule.on(date));
     return results.includes("closed") ? "closed" : results.includes("unsure") ? "unsure" : "open";
   };
-  if (!shifted) return base;
+  if (!shifted) return (date) => judge(date, rules);
+
+  const weeklyRules = rules.filter((rule) => rule.weekly);
+  const fixedRules = rules.filter((rule) => !rule.weekly);
   return (date) => {
-    const result = base(date);
-    if (result === "closed") return isKoreanHoliday(date) ? "unsure" : "closed";
-    const yesterday = shiftDate(date, -1);
-    return base(yesterday) === "closed" && isKoreanHoliday(yesterday) ? "unsure" : result;
+    if (judge(date, fixedRules) === "closed") return "closed";
+    const result = judge(date, rules);
+    if (judge(date, weeklyRules) === "closed") return isKoreanHoliday(date) ? "unsure" : "closed";
+    // "다음 평일"로 옮기기도 하므로 앞으로 이어진 주말·공휴일을 모두 거슬러 본다.
+    for (let day = shiftDate(date, -1); isKoreanHoliday(day) || onDays(WEEKEND, day); day = shiftDate(day, -1)) {
+      if (isKoreanHoliday(day) && judge(day, weeklyRules) !== "open") return "unsure";
+    }
+    return result;
   };
+}
+
+const WEEKEND = new Set([0, 6]);
+
+// ─── 여는 날·운영 기간 ───────────────────────────────────────
+
+/** 장서는날(fairday) "1일 / 6일", "월-토요일" → 여는 날인지. 읽지 못하면 null */
+function parseOpenDays(html: string): ((date: LocalDate) => boolean) | null {
+  const text = expandDayNames(toLines(html).lines.join(" / ")).trim();
+  if (/^(?:매월\s*)?\d{1,2}일(?:\s*[/,·]\s*\d{1,2}일)*$/.test(text)) {
+    const days = new Set(text.match(/\d+/g)!.map(Number));
+    return (date) => days.has(Number(date.slice(8)));
+  }
+  if (new RegExp(`^${DAYS}$`).test(text)) {
+    const { days, holiday } = parseDays(text);
+    return holiday ? null : (date) => onDays(days!, date);
+  }
+  return null;
+}
+
+/** 이용시기(useseason)·개장기간(openperiod) "12월~3월", "7.12~8.25" → 여는 기간인지. 읽지 못하면 null */
+function parseSeason(html: string): ((date: LocalDate) => boolean) | null {
+  const text = toLines(html).lines.join(" / ").trim();
+  if (/^(?:연중(?:\s*(?:무휴|개방|운영))?|봄\s*,\s*여름\s*,\s*가을\s*,\s*겨울)$/.test(text)) return () => true;
+  if (new RegExp(String.raw`^${MONTH_DAY}\s*~\s*${MONTH_DAY}$`).test(text)) {
+    const [from, to] = text.match(new RegExp(MONTH_DAY, "g"))!.map(monthDay);
+    return (date) => (from <= to ? date.slice(5) >= from && date.slice(5) <= to : date.slice(5) >= from || date.slice(5) <= to);
+  }
+  if (new RegExp(`^${MONTHS}$`).test(text)) {
+    const months = parseMonths(text.replace(/\s/g, ""));
+    return months && ((date) => months.has(Number(date.slice(5, 7))));
+  }
+  return null;
 }
 
 // ─── 요일별 운영시간 ─────────────────────────────────────────
@@ -459,6 +598,10 @@ export interface TourHoursText {
   time: string;
   /** 쉬는날 원문 */
   rest: string;
+  /** 장서는날 원문. 오일장처럼 여는 날이 정해진 곳에만 있다. */
+  fair_days?: string;
+  /** 이용시기·개장기간 원문. 한 철만 여는 곳에만 있다. */
+  season?: string;
 }
 
 /**
@@ -466,9 +609,14 @@ export interface TourHoursText {
  * 같은 요일이 여러 번 있는 긴 여행에서 날짜마다 시간이 다르면 그 요일은 정보 없음(키 생략)으로 둔다.
  */
 export function fromTourHours(text: TourHoursText, dates: LocalDate[]): OpeningHours | null {
-  const closed = parseClosed(text.rest);
-  if (!closed) return null;
   const times = parseTimes(text.time);
+  const closedBy = parseClosed([text.rest, ...(times?.closed ?? [])].filter((part) => part.trim()).join("<br>"));
+  const openOn = [
+    text.fair_days?.trim() ? parseOpenDays(text.fair_days) : () => true,
+    text.season?.trim() ? parseSeason(text.season) : () => true,
+  ];
+  if (!closedBy || openOn.includes(null)) return null;
+  const closed = (date: LocalDate): Closed => (openOn.every((test) => test!(date)) ? closedBy(date) : "closed");
 
   const openRanges = (date: LocalDate): Range[] | null =>
     closed(date) === "open" && times ? rangesOn(times, date) : null;
