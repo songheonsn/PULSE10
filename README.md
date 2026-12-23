@@ -20,6 +20,7 @@
 - 개발용 확인 화면은 따로 없습니다. 동선 다시 짜기(F-14)는 실제 화면 S3 → S4 [동선 다시 짜기] → S6에서 확인합니다. API 키 없이 볼 때는 `.env.local`에 `PLACE_SEARCH_PROVIDER=dev`와 `TRAVEL_TIME_PROVIDER=dev`를 넣고 `npm run dev`로 S1부터 진행합니다. 이 두 값은 개발 서버에서만 동작하고 운영 빌드(`npm run build` 후 `npm start`)에서는 무시됩니다. [부산 샘플](docs/examples/busan-trip.json)은 단위 테스트(`npm test`)의 공통 데이터로 씁니다.
 - 오류 안내: 화면에는 무슨 일이 있었는지와 다시 시도하는 방법만 보여 줍니다. `NO_FEASIBLE_ROUTE`·`ROUTING_UNAVAILABLE` 같은 실패 코드는 코드 안에서만 구분하고, 키 이름·제공자 응답 원문 같은 자세한 원인은 서버 로그(`[travel-legs]`·`[place-search]` 등)에서 확인합니다.
 - 여행지·장소 검색(F-01·F-02)은 `.env.local`의 `KAKAO_REST_API_KEY`(국내), `GOOGLE_MAPS_API_KEY`(해외, Places API (New))를 서버에서만 씁니다. 키 없이 화면을 맞춰 볼 때는 `PLACE_SEARCH_PROVIDER=dev`를 명시하면 개발용 고정 목록을 쓰고 화면에 '개발용 데이터'로 표시합니다([.env.example](.env.example) 참고).
+- 국내 장소 운영시간은 동선을 만들 때 `TOUR_API_KEY`(한국관광공사 TourAPI, 서버 전용)로 찾습니다. 키가 없으면 운영시간 없이 만들고 화면에 안내합니다([연동 규격](docs/contracts.md#국내-장소-운영시간)).
 
 ### 코드 위치
 

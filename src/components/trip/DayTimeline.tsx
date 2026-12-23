@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import type { DaySchedule } from "@/lib/trip";
 import { TRAVEL_MODE_LABEL } from "@/lib/trip";
+import { hasOpeningHoursOn, OPENING_HOURS_MISSING_NOTICE } from "@/lib/places/hours-notice";
 import { DOMESTIC_TRANSIT_NOTICE, hasDomesticTransitLeg } from "@/lib/routing/transit-notice";
 
 interface DayTimelineProps {
@@ -53,6 +54,7 @@ export function DayTimeline({ day, showRecalculated = false, emptyAction }: DayT
                   {tripPlace.is_pinned && <span className="pin-badge">핀</span>}
                 </p>
                 <p className="stop-category">{place.category}</p>
+                {!hasOpeningHoursOn(place, day.date) && <p className="stop-category">{OPENING_HOURS_MISSING_NOTICE}</p>}
               </div>
             </div>
           </li>

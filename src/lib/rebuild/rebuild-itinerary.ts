@@ -4,9 +4,10 @@
  * S4에서 편집한 초안의 장소 목록과 핀 상태를 그대로 F-05 generateItinerary에 넘기고,
  * 결과가 현재 핀 장소를 모두 포함하는지 확인한 뒤 ScheduleResult로 돌려준다.
  */
+import { fillOpeningHours } from "@/lib/places/fill-opening-hours";
 import { getDayCount } from "@/lib/trip";
 import type { ScheduleErrorCode, ScheduleResult, TripDraft } from "@/types";
-import { generateItinerary, type GenerateItinerary } from "./generate-itinerary";
+import { generateWithKnownHours, type GenerateItinerary } from "./generate-itinerary";
 import { fitsVisitWindow, toMinutes } from "./schedule-rules";
 
 const RETRY_HINT = "다시 시도하거나 장소를 편집해 주세요.";
@@ -93,8 +94,9 @@ export function findRebuildProblem(input: TripDraft, output: TripDraft): string 
 }
 
 /** 연동 규격의 rebuildItinerary(draft). S4의 '동선 다시 짜기'가 호출한다. */
-export function rebuildItinerary(draft: TripDraft): Promise<ScheduleResult> {
-  return rebuildItineraryWith(draft, generateItinerary);
+export async function rebuildItinerary(draft: TripDraft): Promise<ScheduleResult> {
+  // 계산과 결과 검사가 같은 운영시간을 보도록 먼저 채운다.
+  return rebuildItineraryWith(await fillOpeningHours(draft), generateWithKnownHours);
 }
 
 /**
