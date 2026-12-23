@@ -10,6 +10,7 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
+import { isAnalyticsEnabled } from "@/lib/analytics/track";
 import { getDraftSnapshot, getServerDraftSnapshot, subscribeCurrentDraft } from "@/lib/draft-store";
 import { NEW_TRIP_PATH, SAVED_TRIPS_PATH, TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 
@@ -42,6 +43,7 @@ export function HomeScreen() {
           이 브라우저에서는 여행을 만들거나 이어서 볼 수 없어요. {snapshot.message}
         </p>
       )}
+      {isAnalyticsEnabled && <p className="muted">서비스 개선을 위해 익명 사용 기록을 수집합니다.</p>}
     </main>
   );
 }

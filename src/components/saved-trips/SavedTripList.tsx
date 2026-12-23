@@ -15,6 +15,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { savedTripOpened } from "@/lib/analytics/events";
+import { track } from "@/lib/analytics/track";
 import { classifyStorageError, saveCurrentDraft, storageFailureMessage } from "@/lib/draft-store";
 import { listSavedTrips, loadSavedTrip } from "@/lib/saved-trips/list-saved-trips";
 import { NEW_TRIP_PATH, TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
@@ -65,7 +67,7 @@ export function SavedTripList() {
     };
   }, []);
 
-  async function openTrip(tripId: Uuid) {
+  async function openTrip({ trip_id: tripId, saved_at: savedAt }: SavedTripCard) {
     if (opening.current) return;
     opening.current = true;
     setOpeningId(tripId);
@@ -74,6 +76,7 @@ export function SavedTripList() {
     if (draft) {
       const written = saveCurrentDraft(draft);
       if (written.ok) {
+        track("saved_trip_opened", savedTripOpened({ trip_id: tripId, saved_at: savedAt }));
         // 이동하는 동안에도 다른 카드를 막아 둔다.
         router.push(TRIP_REVIEW_PATH);
         return;
@@ -123,7 +126,7 @@ export function SavedTripList() {
                 className={styles.card}
                 disabled={openingId !== null}
                 aria-busy={openingId === card.trip_id}
-                onClick={() => openTrip(card.trip_id)}
+                onClick={() => openTrip(card)}
               >
                 <span className={styles.cardHead}>
                   <span className={styles.city}>{card.city_name}</span>

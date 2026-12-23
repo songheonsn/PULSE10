@@ -18,6 +18,8 @@ import { useEffect, useRef, useState } from "react";
 import { PlaceList } from "@/components/places/PlaceList";
 import { PlaceMap } from "@/components/places/PlaceMap";
 import { PlaceSearch } from "@/components/places/PlaceSearch";
+import { routeGenerated } from "@/lib/analytics/events";
+import { track } from "@/lib/analytics/track";
 import { saveCurrentDraft } from "@/lib/draft-store";
 import { ROUTING_UNAVAILABLE_MESSAGE } from "@/lib/itinerary/auto-itinerary";
 import { getListedMarkers } from "@/lib/map";
@@ -68,6 +70,13 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
     if (generate.status === "error" || generate.status === "storage-error") setGenerate({ status: "idle" });
   }
 
+  function handleAdd(place: Place) {
+    const next = addPlace(draft, place);
+    if (busy || next === draft) return;
+    update(next);
+    track("place_added", { trip_id: next.trip.id, place_count: next.trip_places.length });
+  }
+
   async function handleGenerate() {
     if (inFlight.current || busy || draft.trip_places.length === 0) return;
     inFlight.current = true;
@@ -87,12 +96,14 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
       if (!saved.ok) {
         // 담은 목록·핀(draft)은 그대로 두고, 다시 누를 수 있게 한다.
         inFlight.current = false;
+        track("route_generated", routeGenerated(draft, "STORAGE"));
         setGenerate({
           status: "storage-error",
           message: `동선을 만들었지만 일정 확인으로 넘기지 못했어요. ${saved.message}`,
         });
         return;
       }
+      track("route_generated", routeGenerated(result.draft));
       setEditStorageError(null);
       setGenerate({ status: "leaving" });
       router.push(TRIP_REVIEW_PATH);
@@ -100,6 +111,7 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
     }
     // 실패: 담은 목록·핀(draft)은 그대로 둔다.
     inFlight.current = false;
+    track("route_generated", routeGenerated(draft, result.code));
     setGenerate({ status: "error", code: result.code, message: result.message });
   }
 
@@ -111,7 +123,7 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
       <PlaceSearch
         city={city}
         isAdded={(place: Place) => findTripPlaceFor(draft, place) !== undefined}
-        onAdd={(place: Place) => update(addPlace(draft, place))}
+        onAdd={handleAdd}
         disabled={busy}
       />
       <PlaceMap markers={getListedMarkers(draft)} center={{ lat: trip.city_lat, lng: trip.city_lng }} />

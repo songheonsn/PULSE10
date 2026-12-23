@@ -13,6 +13,8 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { itinerarySaved } from "@/lib/analytics/events";
+import { track } from "@/lib/analytics/track";
 import { saveCurrentDraft } from "@/lib/draft-store";
 import { saveTrip } from "@/lib/saved-trips/save-trip";
 import { SAVED_TRIPS_PATH } from "@/lib/saved-trips/routes";
@@ -31,6 +33,7 @@ export function useSaveTrip(draft: TripDraft) {
     setError(null);
     const result = await saveTrip(draft).catch(() => null);
     if (result?.ok) {
+      track("itinerary_saved", itinerarySaved(result.draft));
       // 실패해도 저장본은 이미 기록됐다. 결과를 무시하고 S7로 간다.
       saveCurrentDraft(result.draft);
       // 이동하는 동안에도 버튼을 막아 둔다.
