@@ -13,9 +13,10 @@ export interface DayHours {
 
 /** 자동으로 고르는 하루 범위. 앞에서부터 시도하고, 담은 장소가 다 들어가지 않을 때만 다음으로 넓힌다. */
 export const DAY_WINDOWS: readonly DayHours[] = [
-  { day_start_time: "11:00", day_end_time: "17:00" },
   { day_start_time: "10:00", day_end_time: "18:00" },
-  { day_start_time: "10:00", day_end_time: "20:00" },
+  { day_start_time: "10:00", day_end_time: "19:00" },
+  { day_start_time: "09:00", day_end_time: "19:00" },
+  { day_start_time: "09:00", day_end_time: "20:00" },
   { day_start_time: "09:00", day_end_time: "21:00" },
 ];
 export const DEFAULT_DAY_HOURS = DAY_WINDOWS[0];

@@ -38,7 +38,7 @@ export interface Trip {
   end_date: LocalDate;
   /** 1 이상 */
   party_size: number;
-  /** 하루 일정 시작·종료. 동선을 만들 때 자동으로 고른다(@/lib/day-hours DAY_WINDOWS). 만들기 전에는 "11:00"~"17:00" */
+  /** 하루 일정 시작·종료. 동선을 만들 때 자동으로 고른다(@/lib/day-hours DAY_WINDOWS). 만들기 전에는 "10:00"~"18:00" */
   day_start_time: LocalTime;
   day_end_time: LocalTime;
   /** 사용자가 넣은 첫날 관광 시작 시각. 없으면(null·생략) day_start_time을 따른다 */

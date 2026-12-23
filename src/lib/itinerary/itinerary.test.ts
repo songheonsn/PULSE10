@@ -162,8 +162,8 @@ describe("F-05 자동 생성 (해외, Google)", () => {
     const modes = new Set(draft.itinerary_items.flatMap((i) => (i.travel_mode ? [i.travel_mode] : [])));
     assert.ok([...modes].every((m) => m === "walk" || m === "bus" || m === "subway"), [...modes].join());
     const transit = upstream.log.calls.filter((c) => c.body?.travelMode === "TRANSIT");
-    // 파리 1월(CET, UTC+1) 11:00~17:00 → UTC 10:00~16:00
-    for (const c of transit) assert.match(String(c.body!.departureTime), /^2027-01-1[12]T1[0-5]:\d{2}:00Z$/);
+    // 파리 1월(CET, UTC+1) 09:00~21:00 → UTC 08:00~20:00
+    for (const c of transit) assert.match(String(c.body!.departureTime), /^2027-01-1[12]T(0[89]|1\d):\d{2}:00Z$/);
   });
 });
 

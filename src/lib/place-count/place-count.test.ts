@@ -156,7 +156,7 @@ describe("요약(summary): 판단에 필요한 최소 데이터", () => {
     const day = s.days[0];
     assert.equal(day.visits, 2);
     assert.ok(day.travel_minutes > 0);
-    assert.equal(day.stay_minutes + day.travel_minutes + day.wait_minutes + day.free_minutes, 360);
+    assert.equal(day.stay_minutes + day.travel_minutes + day.wait_minutes + day.free_minutes, 480);
   });
 
   test("검증을 통과한다", async () => {
@@ -494,7 +494,7 @@ describe("동선 생성·재구성과 연결 (F-05·F-14·F-04 회귀 포함)", 
     ["장소 수가 적은 여행", makeDraft(3, many(2)), "too_few"],
     ["장소 수가 적절한 여행", makeDraft(2, many(6)), "ok"],
     ["장소 수가 과도한 여행", makeDraft(1, many(10)), "too_many"],
-    ["장시간 체류 장소가 많은 여행 (장소 수는 적어도 하루가 찬다)", makeDraft(2, many(4, { category: "테마파크" })), "ok"],
+    ["장시간 체류 장소가 많은 여행 (장소 수는 적어도 하루가 찬다)", makeDraft(2, many(6, { category: "테마파크" })), "ok"],
     ["운영시간 제약으로만 빠진 장소가 있는 여행", makeDraft(1, [{}, {}, {}, { opening_hours: { fri: [] } }]), "ok"],
   ];
 
@@ -580,7 +580,7 @@ describe("동선 생성·재구성과 연결 (F-05·F-14·F-04 회귀 포함)", 
     for (const id of pinned) assert.ok(result.itinerary_items.some((i) => i.trip_place_id === id));
     for (const item of result.itinerary_items) {
       const [h, m] = item.arrive_time.split(":").map(Number);
-      assert.ok(h * 60 + m >= 660 && h * 60 + m + item.stay_minutes <= 1020);
+      assert.ok(h * 60 + m >= 600 && h * 60 + m + item.stay_minutes <= 1080);
     }
   });
 });

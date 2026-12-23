@@ -19,7 +19,7 @@ MVP 명세에 로그인 방식은 정해져 있지 않다. 기기 단위 익명 
 | `city_name`, `city_lat`, `city_lng` | 여행지 이름과 지도 중심 좌표 |
 | `start_date`, `end_date` | 현지 날짜 YYYY-MM-DD, 종료일은 시작일 이상 |
 | `party_size` | 정수, 1 이상 |
-| `day_start_time`, `day_end_time` | 현지 시각 HH:MM. 동선을 만들기 전에는 11:00과 17:00, 만들 때 11:00~17:00 / 10:00~18:00 / 10:00~20:00 / 09:00~21:00 중 하나로 정한다 |
+| `day_start_time`, `day_end_time` | 현지 시각 HH:MM. 동선을 만들기 전에는 10:00과 18:00, 만들 때 10:00~18:00 / 10:00~19:00 / 09:00~19:00 / 09:00~20:00 / 09:00~21:00 중 하나로 정한다 |
 | `first_day_start_time`, `last_day_end_time` | 사용자가 넣은 첫날 관광 시작·마지막 날 관광 종료 현지 시각 HH:MM. 넣지 않으면 null(이전 저장본에는 필드가 없을 수 있음). 값이 있으면 그날은 `day_start_time`·`day_end_time` 대신 쓴다 |
 | `place_count_status` | `ok` / `too_few` / `too_many`. 초기 초안의 기본 표현은 `ok` |
 | `place_count_message` | AI가 반환한 배너 문구, 표시할 문구가 없으면 null |

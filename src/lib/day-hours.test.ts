@@ -37,8 +37,8 @@ const windowOf = ({ trip }: TripDraft) => `${trip.day_start_time}-${trip.day_end
 
 describe("하루 시간 자동 결정", () => {
   test("담은 장소가 들어가는 가장 좁은 범위를 쓴다", async () => {
-    // n곳: 60n + 10(n-1)분. 5곳 340분, 6곳 410분, 8곳 550분, 10곳 690분
-    for (const [n, expected] of [[1, "11:00-17:00"], [5, "11:00-17:00"], [6, "10:00-18:00"], [8, "10:00-20:00"], [10, "09:00-21:00"]] as const) {
+    // n곳: 60n + 10(n-1)분. 7곳 480분, 8곳 550분, 9곳 620분, 10곳 690분
+    for (const [n, expected] of [[1, "10:00-18:00"], [7, "10:00-18:00"], [8, "09:00-19:00"], [9, "09:00-20:00"], [10, "09:00-21:00"]] as const) {
       const draft = await generate(makeDraft(alwaysOpen(cafes(n)), ONE_DAY));
       assert.equal(windowOf(draft), expected, `${n}곳`);
       assert.equal(draft.itinerary_items.length, n);
@@ -53,14 +53,14 @@ describe("하루 시간 자동 결정", () => {
     const places = cafes(3);
     places[1] = { ...places[1], opening_hours: { mon: [] } };
     const draft = await generate(makeDraft(places, ONE_DAY));
-    assert.equal(windowOf(draft), "11:00-17:00");
+    assert.equal(windowOf(draft), "10:00-18:00");
     assert.equal(draft.itinerary_items.length, 2);
   });
   test("저녁에만 여는 장소는 하루를 늘려 넣는다", async () => {
     const places = cafes(2);
     places[1] = { ...places[1], opening_hours: { mon: [{ opens_at: "18:00", closes_at: "23:00" }] } };
     const draft = await generate(makeDraft(places, ONE_DAY));
-    assert.equal(windowOf(draft), "10:00-20:00");
+    assert.equal(windowOf(draft), "10:00-19:00");
     assert.equal(draft.itinerary_items.length, 2);
   });
   test("운영시간을 모르는 곳은 하루가 늘어나도 이른 아침·저녁에 넣지 않는다", async () => {
@@ -68,7 +68,7 @@ describe("하루 시간 자동 결정", () => {
     places[8] = { ...places[8], category: "박물관" };
     places[9] = { ...places[9], category: "고궁,궁" };
     const draft = await generate(makeDraft(places, ONE_DAY));
-    assert.equal(windowOf(draft), "09:00-21:00");
+    assert.equal(windowOf(draft), "09:00-20:00"); // 750분이 필요해 더 늘려도 9곳까지만 들어간다
     const ends = new Map(draft.itinerary_items.map((i) => [i.trip_place_id, [i.arrive_time, addMinutes(i.arrive_time, i.stay_minutes)]]));
     for (const [n, close] of [[6, "20:00"], [7, "20:00"], [8, "18:00"], [9, "18:00"]] as const) {
       const visit = ends.get(`tp-${n}`);
@@ -76,12 +76,17 @@ describe("하루 시간 자동 결정", () => {
     }
     assert.ok([8, 9].some((n) => ends.has(`tp-${n}`)));
     assert.equal(draft.places[9].opening_hours, null, "초안의 운영시간은 그대로 모름");
+
+    const late = await generate(makeDraft([...alwaysOpen(cafes(10)).slice(0, 9), cafes(10)[9]], ONE_DAY));
+    assert.equal(windowOf(late), "09:00-21:00");
+    const cafe = late.itinerary_items.find((i) => i.trip_place_id === "tp-9")!;
+    assert.ok(cafe.arrive_time >= "10:00" && addMinutes(cafe.arrive_time, cafe.stay_minutes) <= "20:00");
   });
   test("핀이 많으면 넓혀서 모두 넣고, 장소를 빼고 다시 짜면 좁아진다", async () => {
-    const full = await generate(makeDraft(cafes(8, 1), ONE_DAY));
-    assert.equal(windowOf(full), "10:00-20:00");
+    const full = await generate(makeDraft(alwaysOpen(cafes(8, 1)), ONE_DAY));
+    assert.equal(windowOf(full), "09:00-19:00");
     const trip_places = full.trip_places.slice(0, 3);
-    assert.equal(windowOf(await generate({ ...full, trip_places, itinerary_items: [] })), "11:00-17:00");
+    assert.equal(windowOf(await generate({ ...full, trip_places, itinerary_items: [] })), "10:00-18:00");
   });
 });
 
@@ -102,7 +107,7 @@ describe("첫날 시작·마지막 날 종료", () => {
     const summary = buildPlaceCountSummary(draft);
     assert.equal(summary.totals.empty_days, 0);
     assert.equal(summary.days[0].free_minutes, 0);
-    assert.equal(summary.day_window_minutes, 360);
+    assert.equal(summary.day_window_minutes, 480);
   });
   test("모든 날에 시간이 없으면 만들지 않는다", async () => {
     const draft = withHours(makeDraft(cafes(2), ONE_DAY), { first_day_start_time: "22:00" });
@@ -156,7 +161,7 @@ describe("S1 입력", () => {
     assert.ok(change.kind === "same-trip" && change.routeCleared);
     assert.equal(change.draft.trip_places.length, 8);
     assert.equal(change.draft.itinerary_items.length, 0);
-    assert.equal(windowOf(change.draft), "11:00-17:00");
+    assert.equal(windowOf(change.draft), "10:00-18:00");
   });
   test("이 필드가 없던 저장본도 열린다", () => {
     const created = createTripDraft(input, options);
