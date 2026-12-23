@@ -9,8 +9,8 @@
  * 입력을 그대로 둔 채 원인과 고치는 방법을 보여준다. 버튼은 다시 누를 수 있게 둔다.
  *
  * 다시 입력(baseDraft가 있음, S2 '← 여행 정보 다시 입력'): 지금 초안의 여행지·기간·인원을 채운다.
- * - 같은 여행지에서 기간·인원만 바꾸면 여행 ID·담은 목록과 순서·핀을 그대로 둔다.
- *   기간이 바뀌면 이전 동선과 장소 수 판단만 초안에서 비운다(planTripInfoChange). 내 일정의 저장본은 그대로다.
+ * - 같은 여행지에서 기간·관광 시간·인원만 바꾸면 여행 ID·담은 목록과 순서·핀을 그대로 둔다.
+ *   기간이나 관광 시간이 바뀌면 이전 동선과 장소 수 판단만 초안에서 비운다(planTripInfoChange). 내 일정의 저장본은 그대로다.
  * - 여행지를 바꿔 담은 장소가 비워지면 먼저 확인 창으로 설명한다. 취소하면 초안을 바꾸지 않는다.
  */
 import { useRouter } from "next/navigation";
@@ -23,6 +23,7 @@ import { formatTripLength, getDayCount } from "@/lib/trip";
 import {
   createTripDraft,
   planTripInfoChange,
+  scheduleInputChanged,
   validateTripInput,
   type TripInfoChange,
   type TripInputErrors,
@@ -36,6 +37,8 @@ const FIELD_LABEL: Record<Field, string> = {
   start_date: "시작일",
   end_date: "종료일",
   party_size: "인원",
+  first_day_start_time: "첫날 시작 시간",
+  last_day_end_time: "마지막 날 종료 시간",
 };
 
 /** 여행지를 바꿔 담은 장소를 비우기 전에 확인받는 변경 */
@@ -61,6 +64,8 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
   const [citySelection] = useState(createLatestRequest);
   const [startDate, setStartDate] = useState(base?.start_date ?? "");
   const [endDate, setEndDate] = useState(base?.end_date ?? "");
+  const [firstDayStart, setFirstDayStart] = useState(base?.first_day_start_time ?? "");
+  const [lastDayEnd, setLastDayEnd] = useState(base?.last_day_end_time ?? "");
   // 빈 칸·0 입력도 그대로 받아 오류를 보여주기 위해 문자열로 둔다.
   const [partyText, setPartyText] = useState(base ? String(base.party_size) : "2");
   const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
@@ -77,7 +82,14 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
   }, [pendingCityChange]);
 
   const partySize = partyText.trim() === "" ? Number.NaN : Number(partyText);
-  const input: TripInput = { city, start_date: startDate, end_date: endDate, party_size: partySize };
+  const input: TripInput = {
+    city,
+    start_date: startDate,
+    end_date: endDate,
+    party_size: partySize,
+    first_day_start_time: firstDayStart,
+    last_day_end_time: lastDayEnd,
+  };
   const errors = validateTripInput(input);
   const invalidFields = (Object.keys(FIELD_LABEL) as Field[]).filter((f) => errors[f]);
   const isValid = invalidFields.length === 0;
@@ -117,7 +129,14 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
-    setTouched({ city: true, start_date: true, end_date: true, party_size: true });
+    setTouched({
+      city: true,
+      start_date: true,
+      end_date: true,
+      party_size: true,
+      first_day_start_time: true,
+      last_day_end_time: true,
+    });
 
     setStorageError(null);
     if (!isValid) return;
@@ -166,12 +185,12 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
   }
 
   const dayCount = isValid ? getDayCount(startDate, endDate) : null;
-  // 다시 입력에서 같은 여행지의 기간을 바꾸면 만든 동선을 비운다는 것을 미리 알린다.
+  // 다시 입력에서 같은 여행지의 기간이나 관광 시간을 바꾸면 만든 동선을 비운다는 것을 미리 알린다.
   const routeWillClear =
     baseDraft !== null &&
     baseDraft.itinerary_items.length > 0 &&
     isValid &&
-    (startDate !== baseDraft.trip.start_date || endDate !== baseDraft.trip.end_date);
+    scheduleInputChanged(baseDraft, input);
   const hasListedPlaces = baseDraft !== null && baseDraft.trip_places.length > 0;
 
   return (
@@ -289,6 +308,52 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
         </p>
       </fieldset>
 
+      {/* 첫날 시작·마지막 날 종료 (선택). 비우면 하루 시간을 자동으로 정한다. */}
+      <fieldset className="field">
+        <legend className="field-label">관광 시간 (선택)</legend>
+        <div className="date-range">
+          <label>
+            <span>첫날 시작 시간</span>
+            <input
+              className="text-input"
+              type="time"
+              value={firstDayStart}
+              aria-invalid={Boolean(shownError("first_day_start_time"))}
+              aria-describedby={`${ids}-hours-note`}
+              onChange={(e) => {
+                setFirstDayStart(e.target.value);
+                touch("first_day_start_time");
+              }}
+            />
+          </label>
+          <span aria-hidden="true">–</span>
+          <label>
+            <span>마지막 날 종료 시간</span>
+            <input
+              className="text-input"
+              type="time"
+              value={lastDayEnd}
+              aria-invalid={Boolean(shownError("last_day_end_time"))}
+              aria-describedby={`${ids}-hours-note`}
+              onChange={(e) => {
+                setLastDayEnd(e.target.value);
+                touch("last_day_end_time");
+              }}
+            />
+          </label>
+        </div>
+        <div id={`${ids}-hours-note`} className="field-hint">
+          <p>
+            <strong>비행기나 기차 시각이 아니라, 실제로 관광할 수 있는 시각을 넣어 주세요.</strong>
+          </p>
+          <p>첫날은 도착한 뒤 짐을 찾고 시내로 이동하는 시간을 더하고, 마지막 날은 공항이나 역으로 출발할 시각을 넣으면 돼요.</p>
+          <p>비워 두면 자동으로 정해요.</p>
+        </div>
+        <p className="field-error" role="alert">
+          {shownError("first_day_start_time") ?? shownError("last_day_end_time")}
+        </p>
+      </fieldset>
+
       {/* 인원 */}
       <div className="field">
         <label htmlFor={`${ids}-party`} className="field-label">
@@ -337,7 +402,7 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
         {hasListedPlaces && (
           <p className="field-hint">
             {routeWillClear
-              ? "기간이 바뀌어 만든 동선은 비워져요. 담은 장소와 핀은 그대로라 장소 정하기에서 동선을 다시 만들면 돼요."
+              ? "기간이나 관광 시간이 바뀌어 만든 동선은 비워져요. 담은 장소와 핀은 그대로라 장소 정하기에서 동선을 다시 만들면 돼요."
               : "여행지가 같으면 담은 장소와 핀은 그대로 두어요."}
           </p>
         )}

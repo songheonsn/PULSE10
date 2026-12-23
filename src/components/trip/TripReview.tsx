@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import type { TripDraft } from "@/types";
 import { useSaveTrip } from "@/components/saved-trips/use-save-trip";
+import { describeDayHours } from "@/lib/day-hours";
 import { getDayMarkers } from "@/lib/map";
 import { HOME_PATH } from "@/lib/saved-trips/routes";
 import { formatDateShort, formatTripLength, getListedPlaces, getUnscheduledPlaces, groupByDay } from "@/lib/trip";
@@ -78,9 +79,9 @@ export function TripReview({ draft, editPlacesHref, editOrderHref }: TripReviewP
           <li>{trip.party_size}명</li>
           <li>장소 {listed.length}곳</li>
           <li>핀 {pinCount}곳</li>
-          <li>
-            하루 {trip.day_start_time}–{trip.day_end_time}
-          </li>
+          {describeDayHours(trip).map((text) => (
+            <li key={text}>{text}</li>
+          ))}
         </ul>
       </header>
 

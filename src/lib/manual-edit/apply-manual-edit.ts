@@ -13,7 +13,8 @@
  * 수동 결과는 자동 재구성(generateItinerary)에 다시 넣지 않는다.
  */
 import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
-import { earliestFittingArrive, fitsVisitWindow, toMinutes } from "@/lib/rebuild/schedule-rules";
+import { getDayWindow } from "@/lib/day-hours";
+import { dayWindowMinutes, earliestFittingArrive, fitsVisitWindow, toMinutes } from "@/lib/rebuild/schedule-rules";
 import type { ItineraryItem, ManualEdit, Place, ScheduleResult, TravelLeg, TripDraft, Uuid } from "@/types";
 import { getTravelLeg, type GetTravelLeg } from "./get-travel-leg";
 import { createLegSession, TravelLegError } from "@/lib/routing/travel-leg";
@@ -146,7 +147,7 @@ async function recalcDay(draft: TripDraft, plan: DayPlan, travelLeg: GetTravelLe
       prev && prevLeave !== null
         ? await fetchLeg(travelLeg, placeOf(prev.trip_place_id), place, `${date}T${addMinutes("00:00", prevLeave)}`)
         : null;
-    const earliest = prevLeave === null ? toMinutes(trip.day_start_time) : prevLeave + leg!.travel_minutes;
+    const earliest = prevLeave === null ? dayWindowMinutes(trip, plan.day_no).start : prevLeave + leg!.travel_minutes;
 
     let arrive: number;
     if (plan.fixedArrive !== undefined && i === plan.from) {
@@ -156,7 +157,8 @@ async function recalcDay(draft: TripDraft, plan: DayPlan, travelLeg: GetTravelLe
         throw invalid(`${place.name} 방문 시각이 ${reason} 이르러요. ${addMinutes("00:00", earliest)} 이후로 정해 주세요.`);
       }
       if (!fitsVisitWindow(trip, place, plan.day_no, arrive, item.stay_minutes)) {
-        throw invalid(`${place.name} 방문이 하루 시간(${trip.day_start_time}~${trip.day_end_time})이나 운영시간을 벗어나요.`);
+        const window = getDayWindow(trip, plan.day_no);
+        throw invalid(`${place.name} 방문이 ${plan.day_no}일차 하루 시간(${window.start}~${window.end})이나 운영시간을 벗어나요.`);
       }
     } else {
       const fit = earliestFittingArrive(trip, place, plan.day_no, earliest, item.stay_minutes);

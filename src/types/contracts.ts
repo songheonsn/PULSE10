@@ -43,6 +43,10 @@ export interface TripInput {
   end_date: LocalDate;
   /** 1 이상의 정수 */
   party_size: number;
+  /** 첫날 관광 시작 시각 HH:MM. 넣지 않으면 "" 또는 생략 */
+  first_day_start_time?: LocalTime | "";
+  /** 마지막 날 관광 종료 시각 HH:MM. 넣지 않으면 "" 또는 생략 */
+  last_day_end_time?: LocalTime | "";
 }
 
 /** 계산·저장 실패 코드 (docs/contracts.md "자동 생성과 수동 편집") */

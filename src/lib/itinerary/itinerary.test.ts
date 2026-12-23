@@ -8,7 +8,7 @@ import { describe, test, type TestContext } from "node:test";
 import { applyManualEditWith } from "@/lib/manual-edit/apply-manual-edit";
 import { findRebuildProblem, rebuildItineraryWith } from "@/lib/rebuild/rebuild-itinerary";
 import { ensurePinnedPlacesIncluded } from "@/lib/trip-places";
-import { toMinutes } from "@/lib/rebuild/schedule-rules";
+import { dayWindowMinutes, toMinutes } from "@/lib/rebuild/schedule-rules";
 import { distanceKm } from "@/lib/routing/dev-estimate";
 import {
   BUSAN,
@@ -64,7 +64,7 @@ function assertLegsAreProviderValues(draft: TripDraft, expected: (km: number) =>
 function assertValid(input: TripDraft, result: ScheduleResult): TripDraft {
   assert.equal(result.ok, true, result.ok ? "" : `${result.code}: ${result.message}`);
   if (!result.ok) throw new Error("unreachable");
-  // F-14의 마지막 방어선(핀 포함·11:00~17:00·운영시간·앞 방문 종료+이동시간)을 그대로 통과해야 한다.
+  // F-14의 마지막 방어선(핀 포함·하루 범위·운영시간·앞 방문 종료+이동시간)을 그대로 통과해야 한다.
   assert.equal(findRebuildProblem(input, result.draft), null);
   assert.equal(ensurePinnedPlacesIncluded(input, result).ok, true);
   return result.draft;
@@ -88,7 +88,9 @@ describe("F-05 자동 생성 (국내, 카카오맵 대중교통 → 경로 없�
       assert.deepEqual([...new URL(c.url).searchParams.keys()].sort(), ["end_x", "end_y", "start_x", "start_y"]);
     }
     for (const item of draft.itinerary_items) {
-      assert.ok(toMinutes(item.arrive_time) >= 660 && toMinutes(item.arrive_time) + item.stay_minutes <= 1020);
+      const { start, end } = dayWindowMinutes(draft.trip, item.day_no);
+      assert.ok(start >= 540 && end <= 1260, "가장 넓은 하루 범위 09:00~21:00을 넘지 않는다");
+      assert.ok(toMinutes(item.arrive_time) >= start && toMinutes(item.arrive_time) + item.stay_minutes <= end);
     }
   });
 
@@ -98,12 +100,14 @@ describe("F-05 자동 생성 (국내, 카카오맵 대중교통 → 경로 없�
     assertLegsAreProviderValues(draft, fakeMinutes.car);
     assert.ok(draft.itinerary_items.every((i) => i.travel_mode === null || i.travel_mode === "car"));
     for (const item of draft.itinerary_items) {
-      assert.ok(toMinutes(item.arrive_time) >= 660 && toMinutes(item.arrive_time) + item.stay_minutes <= 1020);
+      const { start, end } = dayWindowMinutes(draft.trip, item.day_no);
+      assert.ok(start >= 540 && end <= 1260, "가장 넓은 하루 범위 09:00~21:00을 넘지 않는다");
+      assert.ok(toMinutes(item.arrive_time) >= start && toMinutes(item.arrive_time) + item.stay_minutes <= end);
     }
     // 확정 구간은 실제 출발 시각(현지 KST)으로 미래 운행 정보를 조회했다
     const future = upstream.log.calls.filter((c) => c.endpoint === "/v1/future/directions");
     assert.ok(future.length > 0);
-    for (const c of future) assert.match(new URL(c.url).searchParams.get("departure_time")!, /^2026122[12](1[1-6])\d{2}$/);
+    for (const c of future) assert.match(new URL(c.url).searchParams.get("departure_time")!, /^2026122[12](09|1\d|20)\d{2}$/);
   });
 
   test("총 이동시간 = 그날 travel_minutes 합, 도착 = 앞 종료 + 이동(대기 제외)", async () => {

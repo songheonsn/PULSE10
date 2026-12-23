@@ -13,6 +13,7 @@
  *   결과를 초안 저장소에 쓰지 못한 경우도 실패로 보고 S3로 넘어가지 않는다(S3가 이전 초안을 보여주지 않게).
  */
 import Link from "next/link";
+import { DEFAULT_DAY_HOURS, WIDEST_DAY_HOURS } from "@/lib/day-hours";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { PlaceList } from "@/components/places/PlaceList";
@@ -156,7 +157,11 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
           <p className="generate-hint">장소를 하나 이상 담으면 동선을 만들 수 있어요.</p>
         ) : (
           <p className="generate-hint">
-            매일 {trip.day_start_time}~{trip.day_end_time} 안에서 운영시간을 지켜 순서와 시간을 정해요. 핀 장소는 꼭 포함돼요.
+            하루 시간은 {DEFAULT_DAY_HOURS.day_start_time}~{DEFAULT_DAY_HOURS.day_end_time}을 기본으로, 장소가 많으면{" "}
+            {WIDEST_DAY_HOURS.day_start_time}~{WIDEST_DAY_HOURS.day_end_time}까지 자동으로 늘려요. 운영시간을 지키고 핀 장소는 꼭
+            포함돼요.
+            {trip.first_day_start_time && ` 첫날은 ${trip.first_day_start_time}부터 시작해요.`}
+            {trip.last_day_end_time && ` 마지막 날은 ${trip.last_day_end_time}까지 끝내요.`}
             {isDevelopmentTravelProvider && " 이동시간은 개발용 어림값이에요."}
           </p>
         )}

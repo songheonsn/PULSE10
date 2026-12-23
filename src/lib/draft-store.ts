@@ -271,6 +271,9 @@ function isTrip(v: unknown): boolean {
     isPositiveInt(v.party_size) &&
     isLocalTime(v.day_start_time) &&
     isLocalTime(v.day_end_time) &&
+    // 이 필드가 생기기 전에 저장한 여행에는 없다.
+    (v.first_day_start_time == null || isLocalTime(v.first_day_start_time)) &&
+    (v.last_day_end_time == null || isLocalTime(v.last_day_end_time)) &&
     PLACE_COUNT_STATUSES.includes(v.place_count_status as string) &&
     isNullableString(v.place_count_message) &&
     isNullableString(v.last_routed_at) &&

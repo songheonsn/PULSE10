@@ -5,6 +5,7 @@
  * 결과가 현재 핀 장소를 모두 포함하는지 확인한 뒤 ScheduleResult로 돌려준다.
  */
 import { fillOpeningHours } from "@/lib/places/fill-opening-hours";
+import { DAY_WINDOWS } from "@/lib/day-hours";
 import { getDayCount } from "@/lib/trip";
 import type { ScheduleErrorCode, ScheduleResult, TripDraft } from "@/types";
 import { generateWithKnownHours, type GenerateItinerary } from "./generate-itinerary";
@@ -14,16 +15,16 @@ const RETRY_HINT = "다시 시도하거나 장소를 편집해 주세요.";
 
 /**
  * 성공 결과가 재구성 조건을 지키는지 확인한다. 문제가 없으면 null.
- * 실제 F-05 결과에 대한 마지막 방어선이므로, 기준값(여행 기간·하루 범위·운영시간)은
+ * 실제 F-05 결과에 대한 마지막 방어선이므로, 기준값(여행 기간·첫날과 마지막 날 시각·운영시간)은
  * 계산 쪽이 돌려준 값이 아니라 호출 시점의 입력 초안에서 읽는다.
  *
- * - 같은 여행이고, 여행 기간·하루 범위·담은 목록·핀 상태가 호출 시점과 같다.
+ * - 같은 여행이고, 여행 기간·첫날과 마지막 날 시각·담은 목록·핀 상태가 호출 시점과 같다. 하루 범위는 DAY_WINDOWS 중 하나다.
  * - 일정 항목은 같은 여행의 담은 장소만 가리키고, 한 장소는 한 번만 배치된다.
  * - day_no는 1~여행 일수, 그날 seq는 1부터 겹치지 않게 이어진다. 체류 분은 양의 정수다.
  * - 그날 첫 항목은 구간이 없고(전날 구간이 이어지지 않음), 이후 항목은 구간이 있다.
  * - 다음 도착은 앞 방문 종료 + 이동 분 이후다.
  * - 현재 핀 장소가 모두 일정에 있다. (날짜·순서·시각은 재배치될 수 있다.)
- * - 각 방문·체류가 하루 범위(11:00~17:00)와 알려진 운영시간 안에 있다.
+ * - 각 방문·체류가 그날의 하루 범위와 알려진 운영시간 안에 있다.
  */
 export function findRebuildProblem(input: TripDraft, output: TripDraft): string | null {
   const { trip } = input;
@@ -31,8 +32,12 @@ export function findRebuildProblem(input: TripDraft, output: TripDraft): string 
   const sameTripFrame =
     output.trip.start_date === trip.start_date &&
     output.trip.end_date === trip.end_date &&
-    output.trip.day_start_time === trip.day_start_time &&
-    output.trip.day_end_time === trip.day_end_time;
+    (output.trip.first_day_start_time ?? null) === (trip.first_day_start_time ?? null) &&
+    (output.trip.last_day_end_time ?? null) === (trip.last_day_end_time ?? null) &&
+    // 하루 범위는 계산이 정하지만, 정해 둔 범위 가운데 하나여야 한다.
+    [trip, ...DAY_WINDOWS].some(
+      (w) => w.day_start_time === output.trip.day_start_time && w.day_end_time === output.trip.day_end_time,
+    );
   if (!sameTripFrame) return "여행 기간이나 하루 시간이 바뀐 결과가 돌아왔어요.";
 
   const pinnedById = new Map(input.trip_places.map((tp) => [tp.id, tp.is_pinned]));
@@ -84,9 +89,10 @@ export function findRebuildProblem(input: TripDraft, output: TripDraft): string 
 
   const placeIdByTripPlaceId = new Map(input.trip_places.map((tp) => [tp.id, tp.place_id]));
   const placeById = new Map(input.places.map((p) => [p.id, p]));
+  const window = { ...trip, day_start_time: output.trip.day_start_time, day_end_time: output.trip.day_end_time };
   const outOfWindow = items.filter((item) => {
     const place = placeById.get(placeIdByTripPlaceId.get(item.trip_place_id) ?? "");
-    return !place || !fitsVisitWindow(trip, place, item.day_no, toMinutes(item.arrive_time), item.stay_minutes);
+    return !place || !fitsVisitWindow(window, place, item.day_no, toMinutes(item.arrive_time), item.stay_minutes);
   });
   if (outOfWindow.length > 0) return `하루 시간이나 운영시간을 벗어난 방문이 ${outOfWindow.length}곳 있어요.`;
 

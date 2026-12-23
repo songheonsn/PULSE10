@@ -4,9 +4,11 @@
  *
  * 지키는 규칙 (docs/contracts.md "자동 생성과 수동 편집")
  * - 담은 장소만 쓴다. 핀 장소는 모두 포함한다(날짜·순서·시각은 자유롭게 정한다). 핀이 아닌 장소는 빠질 수 있다.
- * - 매일 day_start_time~day_end_time(11:00~17:00) 안에서 이동과 체류를 끝낸다. 전날 구간은 다음 날로 이어지지 않는다.
+ * - 그날의 하루 범위 안에서 이동과 체류를 끝낸다. 전날 구간은 다음 날로 이어지지 않는다.
+ *   하루 범위는 DAY_WINDOWS(11:00~17:00부터 09:00~21:00까지)에서 고른다. 담은 장소가 가장 많이 들어가는 범위 중 가장 좁은 것을 쓴다.
+ *   첫날 시작·마지막 날 종료는 사용자가 넣은 시각이 있으면 그 값을 쓴다.
  * - 알려진 운영시간 안에서 머물고, 알려진 휴무일([])에는 배치하지 않는다. 문을 열기 전이면 여는 시각까지 기다린다.
- *   운영시간 정보가 없는 요일·장소는 배치를 막지 않는다.
+ *   운영시간 정보가 없는 요일·장소는 배치를 막지 않되, 10:00~20:00(박물관·궁·공원·시장 등은 10:00~18:00) 안에만 넣는다.
  *
  * 알고리즘 (시간 제약이 있는 다중 경로 오리엔티어링 문제를 휴리스틱으로 푼다. 난수를 쓰지 않아 같은 입력이면 같은 결과)
  * 1. 장소별 체류 분(분류 기본값, 운영시간이 짧으면 줄임)과 배치 가능한 날짜를 구한다. 갈 수 있는 날이 없는 핀은 즉시 실패.
@@ -32,7 +34,8 @@
  * 장소 수를 늘리는 것이 먼저이고, 같은 장소 수에서 비용을 줄인다.
  */
 import { addMinutes, getDateForDay, getDayCount } from "@/lib/trip";
-import { earliestFittingArrive, toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
+import { DAY_WINDOWS, type DayHours } from "@/lib/day-hours";
+import { dayWindowMinutes, earliestFittingArrive, toMinutes, weekdayOfDay } from "@/lib/rebuild/schedule-rules";
 import { createUuid, toIsoTimestamp } from "@/lib/trip-draft";
 import {
   assertTravelLeg,
@@ -43,7 +46,7 @@ import {
   type LegSession,
 } from "@/lib/routing/travel-leg";
 import { buildPlanningMatrix, legKey, selectCandidatePairs, type MeasuredLegs } from "@/lib/routing/planning-matrix";
-import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, TripPlace } from "@/types";
+import type { ItineraryItem, Place, ScheduleResult, TravelLeg, Trip, TripDraft, TripPlace, Weekday } from "@/types";
 
 const RETRY_HINT = "핀이나 장소를 바꾼 뒤 다시 시도해 주세요.";
 const WAIT_WEIGHT = 0.3;
@@ -82,6 +85,8 @@ export interface PlanItineraryOptions {
   travelLegs?: GetTravelLegs;
   /** 계산 시각(last_routed_at). 생략하면 현재 시각 */
   now?: Date;
+  /** 시도할 하루 범위(좁은 것부터). 생략하면 DAY_WINDOWS */
+  dayWindows?: readonly DayHours[];
 }
 
 /** 배치 후보 장소 */
@@ -111,8 +116,7 @@ const describe = (nodes: Node[]) => {
 
 /** 그날 하루 범위와 운영시간이 겹치는 가장 긴 연속 시간(분) */
 function longestOpenWindow(trip: Trip, place: Place, dayNo: number): number {
-  const dayStart = toMinutes(trip.day_start_time);
-  const dayEnd = toMinutes(trip.day_end_time);
+  const { start: dayStart, end: dayEnd } = dayWindowMinutes(trip, dayNo);
   const ranges = place.opening_hours?.[weekdayOfDay(trip, dayNo)];
   if (ranges === undefined) return dayEnd - dayStart;
   return ranges.reduce(
@@ -121,13 +125,28 @@ function longestOpenWindow(trip: Trip, place: Place, dayNo: number): number {
   );
 }
 
+/**
+ * 운영시간을 모르는 요일에 자동으로 넣는 시간. 하루가 09:00~21:00까지 늘어나도 닫았을 수 있는 시각에는 넣지 않는다.
+ * 박물관·궁·시장처럼 일찍 닫는 곳이 많은 분류는 저녁을 더 일찍 막는다. 분류는 지도 제공자의 세부 이름이라("국밥", "고궁,궁") 키워드로 본다.
+ */
+const EARLY_CLOSING =
+  /박물관|미술관|전시|갤러리|기념관|과학관|문화|궁|유적|사적|성곽|사찰|절|성당|교회|관광|명소|공원|수목원|식물원|동물원|아쿠아리움|테마|전망|체험|마을|시장|도서관|museum|gallery|palace|temple|shrine|church|cathedral|castle|park|garden|zoo|aquarium|attraction|landmark|market|library/i;
+const WEEKDAYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/** 계산에만 쓰는 장소. 운영시간을 모르는 요일만 어림 시간으로 채운다. 초안의 값은 바꾸지 않는다. */
+function withAssumedHours(place: Place): Place {
+  const range = [{ opens_at: "10:00", closes_at: EARLY_CLOSING.test(place.category) ? "18:00" : "20:00" }];
+  return { ...place, opening_hours: { ...Object.fromEntries(WEEKDAYS.map((day) => [day, range])), ...place.opening_hours } };
+}
+
 function buildNodes(draft: TripDraft, dayCount: number): Node[] {
   const placeById = new Map(draft.places.map((p) => [p.id, p]));
   return [...draft.trip_places]
     .sort((a, b) => a.list_no - b.list_no)
     .flatMap((tripPlace): Node[] => {
-      const place = placeById.get(tripPlace.place_id);
-      if (!place) return [];
+      const original = placeById.get(tripPlace.place_id);
+      if (!original) return [];
+      const place = withAssumedHours(original);
       const windows = Array.from({ length: dayCount }, (_, d) => longestOpenWindow(draft.trip, place, d + 1));
       const stay = Math.min(defaultStayMinutes(place.category), Math.max(...windows));
       const days = stay >= MIN_STAY_MINUTES ? windows.flatMap((w, d) => (w >= stay ? [d] : [])) : [];
@@ -201,8 +220,7 @@ async function buildFullMatrix(nodes: Node[], departure: string, session: LegSes
 class RoutePlanner {
   readonly routes: number[][];
   private readonly costs: number[];
-  private readonly dayStart: number;
-  private readonly dayLength: number;
+  private readonly windows: { start: number; end: number }[];
   private readonly trip: Trip;
   private readonly nodes: Node[];
   private readonly matrix: number[][];
@@ -213,8 +231,7 @@ class RoutePlanner {
     this.matrix = matrix;
     this.routes = Array.from({ length: dayCount }, () => []);
     this.costs = Array.from({ length: dayCount }, () => 0);
-    this.dayStart = toMinutes(trip.day_start_time);
-    this.dayLength = Math.max(1, toMinutes(trip.day_end_time) - this.dayStart);
+    this.windows = this.routes.map((_, day) => dayWindowMinutes(trip, day + 1));
   }
 
   /** 행렬 이동 분으로 그날 경로의 시각을 계산한다. 하루 범위·운영시간을 못 지키면 null */
@@ -222,10 +239,11 @@ class RoutePlanner {
     const arrives: number[] = [];
     let travel = 0;
     let wait = 0;
-    let leave = this.dayStart;
+    const dayStart = this.windows[day].start;
+    let leave = dayStart;
     for (const [k, i] of route.entries()) {
       const leg = k === 0 ? 0 : this.matrix[route[k - 1]][i];
-      const earliest = k === 0 ? this.dayStart : leave + leg;
+      const earliest = k === 0 ? dayStart : leave + leg;
       const node = this.nodes[i];
       const arrive = earliestFittingArrive(this.trip, node.place, day + 1, earliest, node.stay);
       if (arrive === null) return null;
@@ -234,14 +252,16 @@ class RoutePlanner {
       arrives.push(arrive);
       leave = arrive + node.stay;
     }
-    return { arrives, travel, wait, busy: leave - this.dayStart };
+    return { arrives, travel, wait, busy: leave - dayStart };
   }
 
   cost(day: number, route: number[]): number {
     if (route.length === 0) return 0;
     const sim = this.simulate(day, route);
     if (!sim) return Infinity;
-    return sim.travel + WAIT_WEIGHT * sim.wait + (BALANCE_WEIGHT * sim.busy * sim.busy) / this.dayLength;
+    const { start, end } = this.windows[day];
+    const dayLength = Math.max(1, end - start);
+    return sim.travel + WAIT_WEIGHT * sim.wait + (BALANCE_WEIGHT * sim.busy * sim.busy) / dayLength;
   }
 
   setRoute(day: number, route: number[]): void {
@@ -530,7 +550,7 @@ async function finalizeDay(
 
   for (;;) {
     const items: ItineraryItem[] = [];
-    let leave = toMinutes(trip.day_start_time);
+    let leave = dayWindowMinutes(trip, dayNo).start;
     let failedAt = -1;
     let noRouteAt = -1;
     for (const [k, i] of route.entries()) {
@@ -612,6 +632,13 @@ async function chooseNoRouteDrop(
   return probe === null ? from : to;
 }
 
+/** 개선 단계를 뺀 빠른 배치. 하루 범위를 고를 때 몇 곳이 들어가는지만 본다. */
+function quickPlan(trip: Trip, nodes: Node[], matrix: number[][], dayCount: number): RoutePlanner | Node[] {
+  const planner = placePins(trip, nodes, matrix, dayCount);
+  if (!Array.isArray(planner)) planner.regretInsert(nodes.flatMap((n, i) => (!n.pinned && n.days.length > 0 ? [i] : [])));
+  return planner;
+}
+
 /**
  * 3~5단계: 핀 배치 → 나머지 장소 배치 → 개선. 같은 행렬이면 항상 같은 결과다.
  * 핀을 모두 넣지 못하면 빠진 핀 목록을 돌려준다.
@@ -651,63 +678,98 @@ export async function planItinerary(draft: TripDraft, options: PlanItineraryOpti
   }
   if (!Number.isInteger(dayCount) || dayCount < 1) return noRoute("여행 날짜가 올바르지 않아요. 여행 정보를 확인해 주세요.");
 
-  const nodes = buildNodes(draft, dayCount);
-  if (nodes.length !== draft.trip_places.length) {
+  // 하루 범위마다 체류 분과 갈 수 있는 날이 달라진다. 장소의 순서(인덱스)는 모든 범위에서 같다.
+  const levels = (options.dayWindows ?? DAY_WINDOWS).map((window) => {
+    const levelDraft: TripDraft = { ...draft, trip: { ...trip, ...window } };
+    return { draft: levelDraft, nodes: buildNodes(levelDraft, dayCount) };
+  });
+  const widest = levels[levels.length - 1];
+  if (widest.nodes.length !== draft.trip_places.length) {
     return noRoute(`담은 장소의 정보를 찾지 못했어요. ${RETRY_HINT}`);
   }
 
-  const closedPins = nodes.filter((n) => n.pinned && n.days.length === 0);
+  const closedPins = widest.nodes.filter((n) => n.pinned && n.days.length === 0);
   if (closedPins.length > 0) {
     return noRoute(
-      `핀 장소 ${describe(closedPins)}은(는) 여행 기간 동안 휴무이거나 11:00~17:00에 운영시간이 맞지 않아 넣을 수 없어요. ${RETRY_HINT}`,
+      `핀 장소 ${describe(closedPins)}은(는) 여행 기간 동안 휴무이거나 하루 시간과 운영시간이 맞지 않아 넣을 수 없어요. ${RETRY_HINT}`,
     );
   }
 
   // 이번 계산에서만 쓰는 구간 조회 세션(같은 조회 재사용, 실패 뒤 새 조회 중단). 계산이 끝나면 버린다.
   const session = createLegSession(options.travelLeg);
   const matrix = await buildTravelMatrix(
-    nodes,
-    `${trip.start_date}T${trip.day_start_time}`,
+    widest.nodes,
+    `${trip.start_date}T${levels[0].draft.trip.day_start_time}`,
     session,
     options.travelLegs,
   );
+  const plan = ({ draft: { trip: levelTrip }, nodes }: (typeof levels)[number]) =>
+    planRoutes(levelTrip, nodes, matrix.minutes, dayCount);
 
-  // 계획 → 고른 순서에 측정하지 않은 구간이 있으면 조회해 행렬을 고치고 다시 계획한다.
-  let planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
-  for (let round = 0; round < MAX_VERIFY_ROUNDS && !Array.isArray(planned); round++) {
-    const routes = planned.routes;
-    const unmeasured = routes.flatMap((route) =>
-      route.slice(1).flatMap((j, k): [number, number][] => (matrix.measured[route[k]][j] ? [] : [[route[k], j]])),
-    );
-    if (!(await matrix.refine(unmeasured))) break;
-    planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
+  // 하루 범위 고르기: 새 조회 없이 좁은 범위부터 개선 단계를 뺀 빠른 배치로 몇 곳이 들어가는지 세고,
+  // 가장 많이 들어가는 범위 중 가장 좁은 것에서 시작한다. 개선하면 더 들어갈 수 있으므로 한 단계 좁은 범위도 제대로 계획해 본다.
+  const countOf = (planned: RoutePlanner | Node[]) => (Array.isArray(planned) ? -1 : planned.placed().size);
+  let startLevel = 0;
+  let quickBest = -1;
+  for (const [index, { draft: levelDraft, nodes }] of levels.entries()) {
+    const count = countOf(quickPlan(levelDraft.trip, nodes, matrix.minutes, dayCount));
+    if (count > quickBest) [startLevel, quickBest] = [index, count];
+    if (quickBest === draft.trip_places.length) break;
   }
-  if (Array.isArray(planned)) {
-    // 핀을 못 넣은 이유가 조회하지 않은 구간의 어림값일 수 있으므로, 핀 사이 모든 방향을 조회해 한 번 더 계획한다.
-    const pins = nodes.flatMap((n, i) => (n.pinned ? [i] : []));
-    const pinPairs = pins.flatMap((i) => pins.flatMap((j): [number, number][] => (i !== j && !matrix.measured[i][j] ? [[i, j]] : [])));
-    if (await matrix.refine(pinPairs)) planned = planRoutes(trip, nodes, matrix.minutes, dayCount);
+  let startPlan = plan(levels[startLevel]);
+  if (startLevel > 0) {
+    const narrower = plan(levels[startLevel - 1]);
+    if (countOf(narrower) >= countOf(startPlan)) [startLevel, startPlan] = [startLevel - 1, narrower];
   }
-  if (Array.isArray(planned)) {
-    return noRoute(
-      `핀 장소 ${planned.length}곳(${describe(planned)})을 하루 시간(${trip.day_start_time}~${trip.day_end_time})과 운영시간 안에 모두 넣을 수 없어요. ${RETRY_HINT}`,
-    );
-  }
-  const planner = planned;
+  const reachable = countOf(startPlan);
 
-  let itinerary_items: ItineraryItem[];
-  try {
-    const perDay = await Promise.all(
-      planner.routes.map((route, day) => finalizeDay(draft, nodes, day, route, session)),
-    );
-    itinerary_items = perDay.flat();
-  } catch (error) {
-    if (error instanceof PlanningError) return noRoute(`${error.message} ${RETRY_HINT}`);
-    throw error;
+  let best: { trip: Trip; items: ItineraryItem[] } | null = null;
+  let failure: ScheduleResult | null = null;
+  // 실제 이동시간으로 확정하면 덜 들어갈 수 있다. 그때는 한 단계 넓혀 한 번 더 확정한다(조회 횟수를 줄이려고 한 번만).
+  // 핀을 넣지 못했으면 가장 넓은 범위까지 시도한다.
+  for (let index = startLevel; index < levels.length; index++) {
+    const level = levels[index];
+    const { nodes } = level;
+    // 계획 → 고른 순서에 측정하지 않은 구간이 있으면 조회해 행렬을 고치고 다시 계획한다.
+    let planned = index === startLevel ? startPlan : plan(level);
+    for (let round = 0; round < MAX_VERIFY_ROUNDS && !Array.isArray(planned); round++) {
+      const unmeasured = planned.routes.flatMap((route) =>
+        route.slice(1).flatMap((j, k): [number, number][] => (matrix.measured[route[k]][j] ? [] : [[route[k], j]])),
+      );
+      if (!(await matrix.refine(unmeasured))) break;
+      planned = plan(level);
+    }
+    if (Array.isArray(planned)) {
+      // 핀을 못 넣은 이유가 조회하지 않은 구간의 어림값일 수 있으므로, 핀 사이 모든 방향을 조회해 한 번 더 계획한다.
+      const pins = nodes.flatMap((n, i) => (n.pinned ? [i] : []));
+      const pinPairs = pins.flatMap((i) => pins.flatMap((j): [number, number][] => (i !== j && !matrix.measured[i][j] ? [[i, j]] : [])));
+      if (await matrix.refine(pinPairs)) planned = plan(level);
+    }
+    if (Array.isArray(planned)) {
+      failure = noRoute(
+        `핀 장소 ${planned.length}곳(${describe(planned)})을 하루 시간(${level.draft.trip.day_start_time}~${level.draft.trip.day_end_time})과 운영시간 안에 모두 넣을 수 없어요. ${RETRY_HINT}`,
+      );
+      if (best) break;
+      continue;
+    }
+
+    try {
+      const perDay = await Promise.all(planned.routes.map((route, day) => finalizeDay(level.draft, nodes, day, route, session)));
+      const items = perDay.flat();
+      const isRetry = best !== null;
+      if (!best || items.length > best.items.length) best = { trip: level.draft.trip, items };
+      if (isRetry || items.length >= reachable) break;
+    } catch (error) {
+      if (!(error instanceof PlanningError)) throw error;
+      failure = noRoute(`${error.message} ${RETRY_HINT}`);
+      if (best) break;
+    }
   }
+  if (!best) return failure ?? noRoute(`여행 기간의 하루 시간 안에 넣을 수 있는 장소가 없어요. ${RETRY_HINT}`);
+  const { items: itinerary_items } = best;
 
   if (itinerary_items.length === 0) {
-    return noRoute(`여행 기간의 휴무일·운영시간 때문에 일정에 넣을 수 있는 장소가 없어요. ${RETRY_HINT}`);
+    return noRoute(`여행 기간의 휴무일·운영시간이나 첫날·마지막 날 시간 때문에 일정에 넣을 수 있는 장소가 없어요. ${RETRY_HINT}`);
   }
 
   const now = toIsoTimestamp(options.now ?? new Date());
@@ -716,7 +778,7 @@ export async function planItinerary(draft: TripDraft, options: PlanItineraryOpti
     draft: {
       ...draft,
       trip: {
-        ...trip,
+        ...best.trip,
         place_count_status: "ok",
         place_count_message: null,
         last_routed_at: now,

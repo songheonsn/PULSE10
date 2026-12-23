@@ -3,14 +3,11 @@
  * S1 입력을 검증하고, 유효하면 S2가 이어 받을 새 TripDraft를 만든다.
  * 브라우저 저장소를 쓰지 않는 순수 함수라 서버·클라이언트 어디서나 호출할 수 있다.
  */
+import { DEFAULT_DAY_HOURS } from "./day-hours";
 import type { IsoTimestamp, LocalDate, TripDraft, TripInput, Uuid } from "@/types";
 
-/** MVP 하루 범위 (docs/schema.md: 11:00, 17:00 고정) */
-export const DAY_START_TIME = "11:00";
-export const DAY_END_TIME = "17:00";
-
 /** 입력 칸별 오류 문구. 키가 없으면 그 칸은 유효하다. */
-export type TripInputErrors = Partial<Record<"city" | "start_date" | "end_date" | "party_size", string>>;
+export type TripInputErrors = Partial<Record<"city" | "start_date" | "end_date" | "party_size" | "first_day_start_time" | "last_day_end_time", string>>;
 
 export type CreateTripDraftResult =
   | { ok: true; draft: TripDraft }
@@ -24,6 +21,7 @@ export interface CreateTripDraftOptions {
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 실제 존재하는 YYYY-MM-DD인지 확인한다. (2026-02-30 같은 값 거부) */
 function isValidLocalDate(value: LocalDate): boolean {
@@ -54,6 +52,14 @@ export function validateTripInput(input: TripInput): TripInputErrors {
 
   if (!Number.isInteger(input.party_size) || input.party_size < 1) {
     errors.party_size = "인원은 1명 이상이어야 합니다.";
+  }
+
+  const { first_day_start_time: first, last_day_end_time: last } = input;
+  if (first && !TIME_PATTERN.test(first)) errors.first_day_start_time = "첫날 시작 시각 형식이 올바르지 않습니다.";
+  if (last && !TIME_PATTERN.test(last)) errors.last_day_end_time = "마지막 날 종료 시각 형식이 올바르지 않습니다.";
+  // 당일 여행은 두 시각이 같은 날이다. HH:MM은 문자열 비교가 시각 비교와 같다.
+  else if (first && last && startOk && input.start_date === input.end_date && last <= first) {
+    errors.last_day_end_time = "당일 여행은 종료 시각이 시작 시각보다 늦어야 합니다.";
   }
 
   return errors;
@@ -98,8 +104,9 @@ export function createTripDraft(input: TripInput, options: CreateTripDraftOption
         start_date: input.start_date,
         end_date: input.end_date,
         party_size: input.party_size,
-        day_start_time: DAY_START_TIME,
-        day_end_time: DAY_END_TIME,
+        ...DEFAULT_DAY_HOURS,
+        first_day_start_time: input.first_day_start_time || null,
+        last_day_end_time: input.last_day_end_time || null,
         place_count_status: "ok",
         place_count_message: null,
         last_routed_at: null,
@@ -137,7 +144,7 @@ export function isSameCity(
   );
 }
 
-/** S1을 다시 열 때 채울 값: 지금 초안의 여행지·기간·인원 */
+/** S1을 다시 열 때 채울 값: 지금 초안의 여행지·기간·인원·첫날 시작·마지막 날 종료 시각 */
 export function tripInputFromDraft(draft: TripDraft): TripInput {
   const { trip } = draft;
   return {
@@ -145,6 +152,8 @@ export function tripInputFromDraft(draft: TripDraft): TripInput {
     start_date: trip.start_date,
     end_date: trip.end_date,
     party_size: trip.party_size,
+    first_day_start_time: trip.first_day_start_time ?? "",
+    last_day_end_time: trip.last_day_end_time ?? "",
   };
 }
 
@@ -152,7 +161,7 @@ export function tripInputFromDraft(draft: TripDraft): TripInput {
  * 여행 정보를 다시 입력했을 때 초안을 어떻게 바꿀지.
  * - unchanged: 바뀐 것이 없다. 초안을 그대로 쓴다.
  * - same-trip: 같은 여행지에서 기간·인원만 바꿨다. 여행 ID·담은 목록·순서·핀을 그대로 둔다.
- *   routeCleared면 기간이 바뀌어 이전 동선과 장소 수 판단을 초안에서 비웠다.
+ *   routeCleared면 기간이나 첫날·마지막 날 시각이 바뀌어 이전 동선과 장소 수 판단을 초안에서 비웠다.
  * - new-trip: 여행지를 바꿨다. 담은 장소를 비운 새 여행을 만든다.
  *   clearedPlaces·clearedPins가 1 이상이면 화면이 먼저 설명하고 확인을 받아야 한다.
  * - invalid: 입력이 유효하지 않다.
@@ -165,12 +174,17 @@ export type TripInfoChange =
   | { kind: "invalid"; errors: TripInputErrors };
 
 /**
- * 기간이 바뀌면 이전 동선이 새 조건에 맞지 않는다.
+ * 기간이나 첫날 시작·마지막 날 종료 시각이 바뀌면 이전 동선이 새 조건에 맞지 않는다.
  * 일차(day_no)가 가리키는 날짜와 요일별 운영시간이 달라지고, 장소 수 판단(F-06)도 일수를 기준으로 했기 때문이다.
  * 인원은 동선 계산과 장소 수 판단에 쓰지 않으므로 바꿔도 결과를 그대로 둔다.
  */
-function datesChanged(draft: TripDraft, input: TripInput): boolean {
-  return draft.trip.start_date !== input.start_date || draft.trip.end_date !== input.end_date;
+export function scheduleInputChanged({ trip }: TripDraft, input: TripInput): boolean {
+  return (
+    trip.start_date !== input.start_date ||
+    trip.end_date !== input.end_date ||
+    (trip.first_day_start_time || null) !== (input.first_day_start_time || null) ||
+    (trip.last_day_end_time || null) !== (input.last_day_end_time || null)
+  );
 }
 
 export function planTripInfoChange(
@@ -192,7 +206,7 @@ export function planTripInfoChange(
     };
   }
 
-  const routeCleared = datesChanged(draft, input);
+  const routeCleared = scheduleInputChanged(draft, input);
   if (!routeCleared && draft.trip.party_size === input.party_size) return { kind: "unchanged", draft };
 
   const now = toIsoTimestamp(options.now ?? new Date());
@@ -202,6 +216,8 @@ export function planTripInfoChange(
     start_date: input.start_date,
     end_date: input.end_date,
     party_size: input.party_size,
+    first_day_start_time: input.first_day_start_time || null,
+    last_day_end_time: input.last_day_end_time || null,
     updated_at: now,
   };
   if (!routeCleared) return { kind: "same-trip", draft: { ...draft, trip }, routeCleared: false };
@@ -213,6 +229,7 @@ export function planTripInfoChange(
       ...draft,
       trip: {
         ...trip,
+        ...DEFAULT_DAY_HOURS,
         // 동선을 만들기 전 상태로 되돌린다. S3는 '동선 만들기 전' 안내를 보여 주고, 늦게 온 장소 수 판단은 반영되지 않는다.
         last_routed_at: null,
         place_count_status: "ok",
