@@ -23,6 +23,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Place, TripDraft } from "@/types";
 import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
+import { track } from "@/lib/analytics/track";
 import { saveCurrentDraft } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
 import {
@@ -136,6 +137,7 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
     }
     setRebuild((state) => applyRebuildResult(state, result));
     if (result.ok) {
+      track("itinerary_edited", { trip_id: trip.id, edit_type: "rebuild" });
       setAddedIds(new Set());
       setLeaving(true);
       router.push(resultPath("rebuild"));

@@ -21,6 +21,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DayTabs, dayPanelId, dayTabId } from "@/components/trip/DayTabs";
 import { DraftProblemNotice } from "@/components/trip/DraftProblemNotice";
+import { track } from "@/lib/analytics/track";
 import { getDraftSnapshot, saveCurrentDraft, type DraftProblem } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
 import { applyManualEdit } from "@/lib/manual-edit/apply-manual-edit";
@@ -206,6 +207,10 @@ export function ManualEditor() {
       // S6는 저장소의 초안을 보여주므로, 쓰지 못한 채 가면 바꾸기 전 일정이 보인다. 머무르며 다시 누를 수 있게 한다.
       setError(`수정한 일정을 결과 화면으로 넘기지 못했어요. 바꾼 순서와 시각은 그대로 두었어요. ${saved.message}`);
       return;
+    }
+    // 바꾼 것 없이 '수정 완료'만 누른 것은 수정으로 세지 않는다.
+    if (openedDraft && !sameSchedule(draft, openedDraft)) {
+      track("itinerary_edited", { trip_id: draft.trip.id, edit_type: "manual" });
     }
     setError(null);
     leavingRef.current = true;

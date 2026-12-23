@@ -17,6 +17,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useDebouncedSearch } from "@/components/places/use-debounced-search";
 import { createCitySearchSession, resolveCity, searchCities, type CitySearchItem } from "@/lib/cities";
+import { tripInfoSubmitted } from "@/lib/analytics/events";
+import { track } from "@/lib/analytics/track";
 import { createLatestRequest } from "@/lib/latest-request";
 import { readDeviceUserId, saveCurrentDraft } from "@/lib/draft-store";
 import { formatTripLength, getDayCount } from "@/lib/trip";
@@ -151,6 +153,7 @@ export default function TripSetupForm({ baseDraft }: { baseDraft: TripDraft | nu
       setStorageError(`여행 정보를 장소 정하기로 넘기지 못했어요. ${saved.message} 입력한 내용은 그대로 두었어요.`);
       return;
     }
+    track("trip_info_submitted", tripInfoSubmitted(draft));
     setSubmitting(true);
     router.push("/trip/places");
   }
