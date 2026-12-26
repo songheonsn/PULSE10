@@ -686,21 +686,36 @@ section h2 {
 
 .date-range {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
   gap: 8px;
 }
 
 .date-range label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 13px;
   color: var(--text-muted);
   min-width: 0;
 }
 
+/* 아이폰 Safari는 날짜·시간 칸을 정한 폭보다 넓게 그려 '–'를 덮고 화면 밖으로 넘친다. 기본 모양을 꺼서 폭을 지키게 한다. */
+.date-range .text-input {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 기본 모양을 끄면 아이폰에서 값이 가운데로 가므로 다른 입력칸처럼 왼쪽에 둔다. */
+.date-range .text-input::-webkit-date-and-time-value {
+  text-align: left;
+}
+
+/* 네모 – 네모: '–'는 두 칸 사이에 테두리 없이 두고, 44px 칸의 세로 가운데에 맞춘다. */
 .date-range > span {
-  padding-bottom: 10px;
+  line-height: 44px;
 }
 
 .stepper {
