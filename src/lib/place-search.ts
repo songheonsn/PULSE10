@@ -65,7 +65,7 @@ export function searchPlacesWithSource(query: string, city: CitySelection): Prom
   const q = normalizeQuery(query);
   if (!q) return Promise.resolve({ source: null, places: [] });
 
-  const key = `${city.lat.toFixed(4)},${city.lng.toFixed(4)}|${q.toLowerCase()}`;
+  const key = `${city.name}|${city.lat.toFixed(4)},${city.lng.toFixed(4)}|${q.toLowerCase()}`;
   const now = Date.now();
   const hit = cache.get(key);
   if (hit && hit.expiresAt > now) return hit.promise;
