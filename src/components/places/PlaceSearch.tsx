@@ -7,6 +7,7 @@
  * - 개발용 목록(PLACE_SEARCH_PROVIDER=dev) 결과는 '개발용 데이터'로 눈에 띄게 표시한다.
  * - 검색 중·결과 없음·오류(다시 시도)를 보여 준다.
  * - 담으면 검색어와 결과를 비우고 담았다고 알린다. 다음 장소는 새로 검색한다.
+ * - categories를 넘기면 검색창 아래에 분류 버튼을 보여 준다. 누르면 그 분류를 검색어로 넣어 같은 검색을 한다(추천이 아니다).
  * 이미 담긴 장소는 '담김'으로 표시하고 다시 담을 수 없게 한다(중복 판단은 호출하는 화면의 isAdded).
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -22,6 +23,8 @@ interface PlaceSearchProps {
   onAdd: (place: Place) => void;
   /** 담기를 잠시 막는다(예: 동선을 만드는 중). 검색은 계속할 수 있다. */
   disabled?: boolean;
+  /** 눌러서 바로 검색할 분류 이름. 넘기지 않으면 버튼을 그리지 않는다. */
+  categories?: readonly string[];
 }
 
 const SOURCE_LABEL: Record<PlaceSearchSource, string> = {
@@ -30,7 +33,7 @@ const SOURCE_LABEL: Record<PlaceSearchSource, string> = {
   dev: "개발용 데이터입니다. 실제 장소 검색 결과가 아닙니다.",
 };
 
-export function PlaceSearch({ city, isAdded, onAdd, disabled = false }: PlaceSearchProps) {
+export function PlaceSearch({ city, isAdded, onAdd, disabled = false, categories = [] }: PlaceSearchProps) {
   const ids = useId();
   const [query, setQuery] = useState("");
   /** 방금 담은 장소. 새로 검색하면 지운다. */
@@ -44,6 +47,13 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false }: PlaceSea
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     searchNow();
+  }
+
+  function searchCategory(category: string) {
+    setJustAdded(null);
+    // 검색어가 바뀌면 자동으로 검색한다. 같은 검색어면 실패한 검색만 다시 한다.
+    if (query === category) searchNow();
+    else setQuery(category);
   }
 
   function handleAdd(place: Place) {
@@ -89,6 +99,22 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false }: PlaceSea
           검색
         </button>
       </form>
+
+      {categories.length > 0 && (
+        <div className="category-chips" role="group" aria-label="분류로 검색">
+          {categories.map((category) => (
+            <button
+              key={category}
+              type="button"
+              className="category-chip"
+              aria-pressed={query.trim() === category}
+              onClick={() => searchCategory(category)}
+            >
+              {category}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div
         ref={statusRef}
