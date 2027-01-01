@@ -51,6 +51,11 @@ export function addPlace(draft: TripDraft, place: Place, options: PlaceEditOptio
   };
 }
 
+/** 여러 장소를 순서대로 담는다. 새로 담긴 장소가 없으면 같은 초안을 그대로 돌려준다. */
+export function addPlaces(draft: TripDraft, places: readonly Place[], options: PlaceEditOptions = {}): TripDraft {
+  return places.reduce((next, place) => addPlace(next, place, options), draft);
+}
+
 /**
  * 담은 장소를 삭제한다. 연결 행과 그 장소의 일정 항목을 함께 제거하고,
  * 목록 번호와 마커 번호가 계속 일치하도록 남은 장소의 list_no를 1부터 다시 매긴다.

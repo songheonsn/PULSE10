@@ -21,7 +21,7 @@ const CACHE_TTL_MS = 30 * 60_000;
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-function nonNegativeInt(value: string | undefined, fallback: number): number {
+export function nonNegativeInt(value: string | undefined, fallback: number): number {
   if (value === undefined || value.trim() === "") return fallback;
   const n = Number(value);
   return Number.isInteger(n) && n >= 0 ? n : fallback;

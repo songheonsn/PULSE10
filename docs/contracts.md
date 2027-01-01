@@ -19,7 +19,8 @@
 | 제공 범위 | 호출 이름 | 호출하는 화면과 동작 |
 |---|---|---|
 | F-01~F-06 | `createTripDraft(tripInput)` | S1 입력 검증 후 S2에서 사용할 새 초안 생성 |
-| F-01~F-06 | `searchPlaces(query, city)`, `addPlace(draft, place)`, `removePlace(draft, tripPlaceId)`, `setPlacePinned(draft, tripPlaceId, pinned)` | S2와 S4에서 공통 사용. 장소 ID와 여행에 담은 장소 ID를 구분한다. 변경된 초안을 반환한다. |
+| F-01~F-06 | `searchPlaces(query, city)`, `addPlace(draft, place)`, `addPlaces(draft, places)`, `removePlace(draft, tripPlaceId)`, `setPlacePinned(draft, tripPlaceId, pinned)` | S2와 S4에서 공통 사용. 장소 ID와 여행에 담은 장소 ID를 구분한다. 변경된 초안을 반환한다. |
+| F-01~F-06 | `findPlacesInPhotos(files, city, signal, onProgress)` | S2와 S4에서 공통 사용. 한 번에 10장까지 받아 넣은 순서대로 결과를 돌려주고, 한 장이 실패해도 나머지는 계속한다. 브라우저가 사진을 JPEG(긴 변 1568px 이하)로 줄여 `/api/places/photo`로 보내고, 서버가 AI로 읽은 이름·주소(최대 5곳)마다 `searchPlaces`와 같은 검색을 한다. 사진에 주소가 있으면 이름과 주소(도로명 또는 지번, 번지까지)가 맞는 결과가, 주소가 없으면 이름이 똑같은 결과가 하나뿐일 때만 `same`에 담아 돌려준다. 해외 주소처럼 견줄 수 없으면 `same`은 null이다. 사진은 저장하거나 로그에 남기지 않는다. |
 | F-01~F-06 | `generateItinerary(draft)` | S2가 최초 생성에 사용하고 F-14가 재구성을 위해 재사용한다. 유효한 결과가 나오면 `itinerary_items`, `last_routed_at`, 장소 수 상태가 갱신된 초안을 반환한다. |
 | F-01~F-06 | `getTravelLeg(from, to, departureLocalDateTime)` | F-05·F-14의 자동 계산과 F-13의 수동 재계산에서 공유한다. 서버가 실제 이동 제공자(국내 도보·대중교통 카카오맵, 국내 자동차 카카오모빌리티, 해외 Google Routes)를 호출하고, 출발 일시는 여행지 좌표의 시간대로 해석한다. 국내는 가까운 구간은 도보, 그 밖은 대중교통을 먼저 조회하고 제공자가 경로 없음으로 답한 구간만 다음 수단으로 조회한다(아래 "국내 대중교통"). F-05·F-14의 계획 단계는 같은 서비스의 일괄 조회 `getTravelLegs(points, pairs, departureLocalDateTime)`로 후보 구간만 조회하고, 확정 일정의 모든 구간은 `getTravelLeg`로 실제 출발 시각에 다시 조회한다. 제공자가 지원하지 않는 수단·지역은 추정값으로 채우지 않고 실패로 돌려준다. 개발용 어림값은 개발 서버에서 명시적으로 켰을 때만 쓰고 화면에 표시한다. |
 | F-07~F-11 | S3의 날짜별 타임라인·지도, S4의 장소 편집 | 날짜 탭·타임라인의 표시 로직은 S6에서도 재사용한다. F-06의 상태·문구는 첫 범위에서 계산하고, 배너 표시와 이동 연결은 S3 담당 범위가 구현한다. |

@@ -28,7 +28,7 @@ import { generateItinerary } from "@/lib/rebuild/generate-itinerary";
 import { isDevelopmentTravelProvider } from "@/lib/routing/travel-leg";
 import { EDIT_TRIP_INFO_PATH, TRIP_REVIEW_PATH } from "@/lib/saved-trips/routes";
 import { getListedPlaces } from "@/lib/trip";
-import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
+import { addPlaces, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
 import type { Place, ScheduleErrorCode, ScheduleResult, TripDraft, Uuid } from "@/types";
 
 /** 무엇을 검색할지 막막할 때 눌러 시작하는 분류 (docs/design.md 고정 문구) */
@@ -74,11 +74,14 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
     if (generate.status === "error" || generate.status === "storage-error") setGenerate({ status: "idle" });
   }
 
-  function handleAdd(place: Place) {
-    const next = addPlace(draft, place);
+  function handleAdd(places: Place[]) {
+    const next = addPlaces(draft, places);
     if (busy || next === draft) return;
     update(next);
-    track("place_added", { trip_id: next.trip.id, place_count: next.trip_places.length });
+    // 여러 곳을 한 번에 담아도 장소마다 한 번씩 기록해 하나씩 담은 기록과 같게 센다.
+    for (let count = draft.trip_places.length + 1; count <= next.trip_places.length; count++) {
+      track("place_added", { trip_id: next.trip.id, place_count: count });
+    }
   }
 
   async function handleGenerate() {

@@ -898,6 +898,17 @@ section h2 {
   outline-offset: 2px;
 }
 
+.photo-search,
+.photo-match {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.photo-match .search-results {
+  width: 100%;
+}
+
 .secondary-button,
 .add-button,
 .remove-button {

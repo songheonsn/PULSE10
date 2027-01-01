@@ -50,7 +50,7 @@ export function resolveModel(value: string | undefined): string {
   return model && /^claude-[a-z0-9][a-z0-9.-]{0,63}$/.test(model) ? model : DEFAULT_MODEL;
 }
 
-function toAiError(error: unknown): PlaceCountAiError {
+export function toAiError(error: unknown): PlaceCountAiError {
   if (error instanceof PlaceCountAiError) return error;
   if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
     return new PlaceCountAiError("auth");

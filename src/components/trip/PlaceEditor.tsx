@@ -1,6 +1,6 @@
 /**
  * S4 장소 추가·삭제 (F-09)·핀 켜기·끄기 (F-10). S3에서 넘겨받은 TripDraft를 편집한다.
- * - 장소 검색 → 담기, 담은 목록에서 삭제 (공통 장소 기능: searchPlaces·addPlace·removePlace)
+ * - 장소 검색 → 담기, 담은 목록에서 삭제 (공통 장소 기능: searchPlaces·addPlaces·removePlace)
  * - 장소별 핀 켜기·끄기 (F-04 setPlacePinned). '동선 다시 짜기'를 누른 시점의 핀 상태가 F-14로 간다.
  * - 직전 동선 생성(last_routed_at) 이후 담은 장소에 '새로 추가' 표시
  * - '동선 다시 짜기'로 편집한 초안을 F-14 rebuildItinerary에 넘긴다.
@@ -22,7 +22,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Place, TripDraft } from "@/types";
-import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
+import { addPlaces, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
 import { track } from "@/lib/analytics/track";
 import { saveCurrentDraft } from "@/lib/draft-store";
 import { resultPath } from "@/lib/edit-result/routes";
@@ -111,12 +111,12 @@ export function PlaceEditor({ draft: initialDraft, backHref }: PlaceEditorProps)
     setStorageError(null);
   }
 
-  function handleAdd(place: Place) {
-    const next = addPlace(draft, place);
-    const added = findTripPlaceFor(next, place);
-    if (next === draft || !added) return;
+  function handleAdd(places: Place[]) {
+    const next = addPlaces(draft, places);
+    if (next === draft) return;
     edit(next);
-    if (!rebuild.pending && !leaving) setAddedIds((ids) => new Set(ids).add(added.id));
+    const added = next.trip_places.slice(draft.trip_places.length).map(({ id }) => id);
+    if (!rebuild.pending && !leaving) setAddedIds((ids) => new Set([...ids, ...added]));
   }
 
   async function handleRebuild() {

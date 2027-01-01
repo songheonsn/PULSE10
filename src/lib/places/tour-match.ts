@@ -30,7 +30,7 @@ export function normalizeName(name: string): string {
 }
 
 /** 주소에서 이름 앞뒤에 붙는 지역 이름을 뽑는다. "부산 해운대구 우동" → 부산, 해운대구, 해운대, 우동 … */
-function regionWords(...addresses: string[]): string[] {
+export function regionWords(...addresses: string[]): string[] {
   const words = new Set<string>();
   for (const part of addresses.join(" ").split(/[\s()]+/)) {
     if (!/^[가-힣]{2,}$/.test(part)) continue;
