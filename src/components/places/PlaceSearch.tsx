@@ -8,13 +8,15 @@
  * - 검색 중·결과 없음·오류(다시 시도)를 보여 준다.
  * - 담으면 검색어와 결과를 비우고 담았다고 알린다. 다음 장소는 새로 검색한다.
  * - categories를 넘기면 검색창 아래에 분류 버튼을 보여 준다. 누르면 그 분류를 검색어로 넣어 같은 검색을 한다(추천이 아니다).
- * - 사진을 넣으면 사진 속 장소를 읽어 검색한다. 확실한 한 곳은 바로 담고, 아니면 후보를 보여 준다(use-photo-search).
+ * - 사진을 넣으면(여러 장 가능) 사진 속 장소를 읽어 검색한다. 확실한 곳은 바로 담고, 아니면 후보를 보여 준다(use-photo-search).
  * 이미 담긴 장소는 '담김'으로 표시하고 다시 담을 수 없게 한다(중복 판단은 호출하는 화면의 isAdded).
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { searchPlacesWithSource, type PlaceSearchSource } from "@/lib/place-search";
+import { MAX_PHOTOS } from "@/lib/place-photo/types";
 import type { CitySelection, Place } from "@/types";
 import { useDebouncedSearch } from "./use-debounced-search";
+import { PhotoSearchStatus } from "./PhotoSearchStatus";
 import { usePhotoSearch } from "./use-photo-search";
 
 interface PlaceSearchProps {
@@ -22,7 +24,8 @@ interface PlaceSearchProps {
   city: CitySelection;
   /** 이 여행에 이미 담긴 장소인지 */
   isAdded: (place: Place) => boolean;
-  onAdd: (place: Place) => void;
+  /** 담을 장소. 사진 여러 장을 넣으면 여러 곳을 한 번에 넘긴다. */
+  onAdd: (places: Place[]) => void;
   /** 담기를 잠시 막는다(예: 동선을 만드는 중). 검색은 계속할 수 있다. */
   disabled?: boolean;
   /** 눌러서 바로 검색할 분류 이름. 넘기지 않으면 버튼을 그리지 않는다. */
@@ -49,11 +52,11 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false, categories
   const photoInputRef = useRef<HTMLInputElement>(null);
   const photo = usePhotoSearch({ city, isAdded, onAdd, disabled });
 
-  function handlePhoto(file: File | undefined) {
-    if (!file) return;
+  function handlePhotos(files: File[]) {
+    if (files.length === 0) return;
     setQuery("");
     setJustAdded(null);
-    void photo.start(file);
+    void photo.start(files);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -70,7 +73,7 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false, categories
   }
 
   function handleAdd(place: Place) {
-    onAdd(place);
+    onAdd([place]);
     setQuery("");
     setJustAdded({ place });
   }
@@ -159,9 +162,10 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false, categories
           ref={photoInputRef}
           type="file"
           accept="image/*"
+          multiple
           hidden
           onChange={(e) => {
-            handlePhoto(e.target.files?.[0]);
+            handlePhotos(Array.from(e.target.files ?? []));
             // 같은 사진을 다시 골라도 동작하게 한다.
             e.target.value = "";
           }}
@@ -176,30 +180,16 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false, categories
           사진으로 장소 찾기
         </button>
         <p id={`${ids}-photo-hint`} className="field-hint">
-          지도 앱의 장소 화면을 캡처해 넣으면 찾아서 담아 드려요.
+          지도 앱의 장소 화면을 캡처해 넣으면 찾아서 담아 드려요(한 번에 {MAX_PHOTOS}장까지).
         </p>
       </div>
 
       <div aria-live="polite" aria-busy={photo.state.status === "loading" || undefined}>
-        {photo.state.status === "loading" && <p className="field-hint">사진에서 장소를 찾고 있어요…</p>}
-        {photo.state.status === "error" && (
-          <p className="field-error" role="alert">
-            {photo.state.message}
-          </p>
-        )}
-        {photo.state.status === "done" && photo.state.added && isAdded(photo.state.added) && (
-          <p className="field-ok">‘{photo.state.added.name}’ 장소를 담았어요.</p>
-        )}
-        {photo.state.status === "done" && photo.state.already && (
-          <p className="field-hint">‘{photo.state.already.name}’ 장소는 이미 담겨 있어요.</p>
-        )}
-        {photo.state.status === "done" && !photo.state.added && !photo.state.already && photo.state.matches.length === 0 && (
-          <p className="field-hint">사진에서 장소 이름을 찾지 못했어요. 이름이 보이는 사진을 넣거나 직접 검색해 주세요.</p>
-        )}
+        <PhotoSearchStatus state={photo.state} isAdded={isAdded} />
       </div>
 
       {photo.state.status === "done" &&
-        photo.state.matches.map(({ read, candidates, source: photoSource }) => (
+        photo.state.summary.matches.map(({ read, candidates, source: photoSource }) => (
           <div key={`${read.name}|${read.address}`} className="photo-match">
             {candidates.length === 0 ? (
               <p className="field-hint">
@@ -210,7 +200,7 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false, categories
                 <p className="field-hint">사진에서 읽은 ‘{read.name}’ 검색 결과예요. 맞는 곳을 담아 주세요.</p>
                 <ul className="search-results place-results" aria-label={`사진에서 읽은 ‘${read.name}’ 검색 결과`}>
                   {/* 여러 곳을 이어서 담을 수 있게 결과를 그대로 둔다. */}
-                  {candidates.map((place) => renderPlace(place, onAdd))}
+                  {candidates.map((place) => renderPlace(place, (chosen) => onAdd([chosen])))}
                 </ul>
                 {photoSource && (
                   <p className={photoSource === "dev" ? "dev-data-note" : "field-hint"}>{SOURCE_LABEL[photoSource]}</p>

@@ -13,5 +13,7 @@ export type PlacePhotoResponse = { ok: true; places: PhotoPlace[] } | SearchFail
 
 /** 사진 한 장에서 읽는 장소 수. 장소마다 검색을 한 번 하므로 검색 한도(1분 30회) 안에 넉넉히 들어오게 한다. */
 export const MAX_PHOTO_PLACES = 5;
+/** 한 번에 고를 수 있는 사진 수 */
+export const MAX_PHOTOS = 10;
 /** 서버가 받는 사진 크기. 브라우저가 줄여 보내므로 보통 1MB보다 작다. */
 export const MAX_PHOTO_BYTES = 3 * 1024 * 1024;

@@ -4,10 +4,13 @@ import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { PlaceCountAiError, type MessagesClient } from "@/lib/place-count/claude";
 import { DailyBudget, RateLimiter } from "@/lib/place-count/guard";
+import { createTripDraft } from "@/lib/trip-draft";
+import { addPlaces } from "@/lib/trip-places";
 import type { Place } from "@/types";
 import { handlePlacePhotoRequest, type PlacePhotoDeps } from "./handler";
 import { findSamePlace, isOtherRegion } from "./match";
 import { parsePhotoPlaces, readPhotoWithClaude } from "./read-photo";
+import { summarizePhotos, type PhotoMatch, type PhotoOutcome } from "./summary";
 import { MAX_PHOTO_BYTES, MAX_PHOTO_PLACES, type PlacePhotoResponse } from "./types";
 
 const place = (name: string, address: string): Place => ({
@@ -60,6 +63,51 @@ describe("findSamePlace: 바로 담아도 되는 한 곳만 고른다", () => {
     assert.equal(findSamePlace({ name: "해동용궁사", address: null }, []), null);
     assert.equal(findSamePlace({ name: "★", address: null }, [temple]), null);
   });
+});
+
+describe("summarizePhotos: 사진 여러 장의 결과를 한 번에 정리한다", () => {
+  const [a, b, c] = ["가", "나", "다"].map((name) => place(name, `부산 중구 ${name}로 1`));
+  const sure = (found: Place): PhotoMatch => ({ read: { name: found.name, address: null }, same: found, candidates: [found], source: null });
+  const unsure = (name: string): PhotoMatch => ({ read: { name, address: null }, same: null, candidates: [c], source: null });
+  const photo = (...matches: PhotoMatch[]): PhotoOutcome => ({ ok: true, matches });
+  const nothing = () => false;
+
+  test("확실한 한 곳씩은 사진 순서대로 담고, 같은 장소는 한 번만 담는다", () => {
+    const summary = summarizePhotos([photo(sure(b)), photo(sure(a)), photo(sure(b))], nothing, true);
+    assert.deepEqual(summary.toAdd, [b, a]);
+    assert.deepEqual([summary.matches, summary.already, summary.failures], [[], [], []]);
+  });
+  test("이미 담긴 장소는 다시 담지 않는다", () => {
+    const summary = summarizePhotos([photo(sure(a)), photo(sure(b))], (found) => found === a, true);
+    assert.deepEqual([summary.toAdd, summary.already], [[b], [a]]);
+  });
+  test("목록 사진과 애매한 사진은 고르게 하고, 겹치거나 이미 담는 장소는 뺀다", () => {
+    const summary = summarizePhotos([photo(sure(a), sure(b)), photo(sure(a)), photo(unsure("라")), photo(unsure("라"))], nothing, true);
+    assert.deepEqual(summary.toAdd, [a]);
+    assert.deepEqual(summary.matches.map(({ read }) => read.name), ["나", "라"]);
+  });
+  test("실패한 사진은 같은 이유끼리 묶고 나머지 사진은 그대로 담는다", () => {
+    const failed: PhotoOutcome = { ok: false, message: "몰렸어요" };
+    const summary = summarizePhotos([failed, photo(sure(a)), photo(), failed], nothing, true);
+    assert.deepEqual(summary.toAdd, [a]);
+    assert.deepEqual(summary.failures, [{ photos: [1, 4], message: "몰렸어요" }, { photos: [3], message: null }]);
+  });
+  test("목록을 바꿀 수 없을 때는 담지 않고 고를 수 있게 남긴다", () => {
+    const summary = summarizePhotos([photo(sure(a))], nothing, false);
+    assert.deepEqual([summary.toAdd, summary.matches.length], [[], 1]);
+  });
+});
+
+test("addPlaces: 여러 곳을 순서대로 모두 담고, 새 장소가 없으면 같은 초안을 돌려준다", () => {
+  const created = createTripDraft(
+    { city: { name: "부산", lat: 35.18, lng: 129.07 }, start_date: "2027-01-22", end_date: "2027-01-24", party_size: 2 },
+    { userId: "00000000-0000-4000-8000-000000000001" },
+  );
+  assert.ok(created.ok);
+  const places = ["가", "나", "가"].map((name) => place(name, `부산 중구 ${name}로 1`));
+  const next = addPlaces(created.draft, places);
+  assert.deepEqual(next.trip_places.map((row) => [row.list_no, row.place_id]), [[1, places[0].id], [2, places[1].id]]);
+  assert.equal(addPlaces(next, places), next);
 });
 
 describe("parsePhotoPlaces", () => {

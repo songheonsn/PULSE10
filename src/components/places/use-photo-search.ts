@@ -2,23 +2,24 @@
 
 /**
  * 사진으로 장소 찾기의 진행 상태 (F-02). PlaceSearch가 쓴다.
- * 사진에서 장소를 한 곳만 읽었고 검색 결과가 확실히 같은 곳이면 바로 담는다. 나머지는 사용자가 고른다.
+ * 사진을 모두 읽은 뒤 확실한 장소를 사진 순서대로 한꺼번에 담는다. 나머지는 사용자가 고른다.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { findPlacesInPhoto, type PhotoMatch } from "@/lib/place-photo/client";
+import { findPlacesInPhotos } from "@/lib/place-photo/client";
+import { summarizePhotos, type PhotoSummary } from "@/lib/place-photo/summary";
+import { MAX_PHOTOS } from "@/lib/place-photo/types";
 import type { CitySelection, Place } from "@/types";
 
 export type PhotoSearchState =
   | { status: "idle" }
-  | { status: "loading" }
-  | { status: "error"; message: string }
-  /** added: 자동으로 담은 장소, already: 이미 담겨 있던 장소 */
-  | { status: "done"; matches: PhotoMatch[]; added: Place | null; already: Place | null };
+  | { status: "loading"; finished: number; total: number }
+  /** skipped: 한 번에 넣을 수 있는 수를 넘어 읽지 않은 사진 수 */
+  | { status: "done"; summary: PhotoSummary; skipped: number };
 
 interface Options {
   city: CitySelection;
   isAdded: (place: Place) => boolean;
-  onAdd: (place: Place) => void;
+  onAdd: (places: Place[]) => void;
   disabled: boolean;
 }
 
@@ -32,24 +33,21 @@ export function usePhotoSearch(options: Options) {
   });
   useEffect(() => () => running.current?.abort(), []);
 
-  const start = useCallback(async (file: File) => {
+  const start = useCallback(async (chosen: readonly File[]) => {
+    const files = chosen.slice(0, MAX_PHOTOS);
+    if (files.length === 0) return;
     running.current?.abort();
     const controller = new AbortController();
     running.current = controller;
-    setState({ status: "loading" });
-    try {
-      const matches = await findPlacesInPhoto(file, latest.current.city, controller.signal);
-      if (controller.signal.aborted) return;
-      const { isAdded, onAdd, disabled } = latest.current;
-      const same = matches.length === 1 ? matches[0].same : null;
-      const already = same && isAdded(same) ? same : null;
-      const added = same && !already && !disabled ? same : null;
-      if (added) onAdd(added);
-      setState({ status: "done", matches: added || already ? [] : matches, added, already });
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setState({ status: "error", message: error instanceof Error ? error.message : "사진을 읽지 못했어요. 다시 시도해 주세요." });
-    }
+    setState({ status: "loading", finished: 0, total: files.length });
+    const outcomes = await findPlacesInPhotos(files, latest.current.city, controller.signal, (finished) => {
+      if (!controller.signal.aborted) setState({ status: "loading", finished, total: files.length });
+    });
+    if (controller.signal.aborted) return;
+    const { isAdded, onAdd, disabled } = latest.current;
+    const summary = summarizePhotos(outcomes, isAdded, !disabled);
+    if (summary.toAdd.length > 0) onAdd(summary.toAdd);
+    setState({ status: "done", summary, skipped: chosen.length - files.length });
   }, []);
 
   /** 끝난 결과를 지운다. 읽는 중이면 그대로 둔다. */
