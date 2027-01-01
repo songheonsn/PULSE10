@@ -176,7 +176,7 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false, categories
           사진으로 장소 찾기
         </button>
         <p id={`${ids}-photo-hint`} className="field-hint">
-          지도 앱의 장소 화면을 캡처해 넣으면 찾아서 담아 드려요. 사진은 AI(Claude)로 읽고 PULSE10에 저장하지 않아요.
+          지도 앱의 장소 화면을 캡처해 넣으면 찾아서 담아 드려요.
         </p>
       </div>
 
