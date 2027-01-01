@@ -1,6 +1,6 @@
 /**
  * 사진에서 읽은 장소와 검색 결과가 같은 곳인지 판정한다 (F-02). 순수 함수.
- * 사용자가 확인하지 않고 바로 담는 기준이므로, 이름과 주소가 모두 어긋나지 않는 한 곳만 고른다.
+ * 사용자가 확인하지 않고 바로 담는 기준이므로, 사진에 주소가 있으면 주소까지 같다고 확인된 한 곳만 고른다.
  * 확실하지 않으면 null을 돌려주고 화면이 후보를 보여 사용자가 고르게 한다.
  */
 import { normalizeName, regionWords } from "@/lib/places/tour-match";
@@ -10,6 +10,12 @@ import type { PhotoPlace } from "./types";
 /** '부산 기장군 기장읍 용궁길 86' → '용궁길86'. 도로명 주소가 아니면 null */
 function roadKey(address: string): string | null {
   const match = /([가-힣A-Za-z0-9·]+(?:로|길))\s*(\d+(?:-\d+)?)(?![\d가-힣])/.exec(address);
+  return match ? `${match[1]}${match[2]}` : null;
+}
+
+/** '부산 중구 신창동4가 56-4' → '신창동4가56-4'. 지번 주소가 아니면 null */
+function lotKey(address: string): string | null {
+  const match = /([가-힣]+\d*(?:동|리|가))\s*(\d+(?:-\d+)?)(?![\d가-힣])/.exec(address);
   return match ? `${match[1]}${match[2]}` : null;
 }
 
@@ -42,33 +48,31 @@ function coreName(name: string, address: string): string {
   return core;
 }
 
-type AddressCheck = "same" | "different" | "unknown";
-
-function compareAddress(read: string | null, found: string): AddressCheck {
-  if (!read || !found) return "unknown";
-  if (isOtherRegion(read, found)) return "different";
-  const [a, b] = [roadKey(read), roadKey(found)];
-  return a && b ? (a === b ? "same" : "different") : "unknown";
+/** 도로명 또는 지번이 번지까지 같을 때만 true. 한쪽만 도로명이거나 해외 주소라 견줄 수 없으면 false */
+function isSameAddress(read: string, found: string): boolean {
+  if (isOtherRegion(read, found)) return false;
+  const [roadA, roadB] = [roadKey(read), roadKey(found)];
+  if (roadA && roadB) return roadA === roadB;
+  const [lotA, lotB] = [lotKey(read), lotKey(found)];
+  return lotA !== null && lotA === lotB;
 }
 
+/** 사진에 주소가 있으면 주소까지 같아야 하고, 주소가 없으면 이름이 똑같은 결과가 하나뿐이어야 한다. */
 export function findSamePlace(read: PhotoPlace, candidates: readonly Place[]): Place | null {
   const name = normalizeName(read.name);
   if (!name) return null;
-  const rows = candidates.map((place) => {
-    const other = normalizeName(place.name);
-    const [a, b] = [coreName(name, place.address), coreName(other, place.address)];
-    return {
-      place,
-      exact: other === name,
-      similar: a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a)),
-      address: compareAddress(read.address, place.address),
-    };
-  });
-  const onlyOne = (matches: typeof rows) => (matches.length === 1 ? matches[0].place : null);
+  const { address } = read;
+  const onlyOne = (matches: readonly Place[]) => (matches.length === 1 ? matches[0] : null);
+  const isExact = (place: Place) => normalizeName(place.name) === name;
+  if (!address) return onlyOne(candidates.filter(isExact));
 
-  const exactHere = rows.filter((row) => row.exact && row.address === "same");
-  if (exactHere.length > 0) return onlyOne(exactHere);
-  const exact = rows.filter((row) => row.exact && row.address === "unknown");
+  const here = candidates.filter((place) => isSameAddress(address, place.address));
+  const exact = here.filter(isExact);
   if (exact.length > 0) return onlyOne(exact);
-  return onlyOne(rows.filter((row) => row.similar && row.address === "same"));
+  return onlyOne(
+    here.filter((place) => {
+      const [a, b] = [coreName(name, place.address), coreName(normalizeName(place.name), place.address)];
+      return a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a));
+    }),
+  );
 }

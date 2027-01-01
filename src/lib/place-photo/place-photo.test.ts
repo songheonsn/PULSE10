@@ -40,7 +40,23 @@ describe("findSamePlace: 바로 담아도 되는 한 곳만 고른다", () => {
     assert.equal(findSamePlace({ name: "해동용궁사", address: "부산 기장군 기장읍 용궁길 90" }, [temple]), null);
     assert.equal(findSamePlace({ name: "해동용궁사", address: "부산 수영구 광안동 192-20" }, [temple]), null);
   });
-  test("이름이 일부만 같으면 도로명 주소까지 같아야 한다", () => {
+  test("사진에 주소가 있는데 결과 주소와 견줄 수 없으면 이름이 같아도 고르지 않는다", () => {
+    const cases = [
+      ["Blue Bottle Coffee", "1-4-8 Shinjuku, Shinjuku City, Tokyo", "3-13-14 Minamiaoyama, Minato City, Tokyo 107-0062, Japan"],
+      ["一蘭", "東京都渋谷区神南1-22-7", "東京都中央区銀座７丁目"],
+      ["모모스커피", "부산 영도구 봉래나루로", "부산 영도구 대교동 123"],
+      ["모모스커피", "부산 금정구 오시게로 20", "부산 금정구 장전동 419-1"],
+      ["모모스커피", "부산 해운대구 우동 1", "부산 금정구 오시게로 20"],
+    ];
+    for (const [name, read, found] of cases) assert.equal(findSamePlace({ name, address: read }, [place(name, found)]), null, read);
+  });
+  test("지번 주소는 동과 번지가 모두 같아야 같은 곳", () => {
+    const cafe = place("모모스커피", "부산 금정구 장전동 419-1");
+    assert.equal(findSamePlace({ name: "모모스커피", address: "부산광역시 금정구 장전동 419-1 1층" }, [cafe]), cafe);
+    assert.equal(findSamePlace({ name: "모모스커피", address: "부산 금정구 장전동 419-10" }, [cafe]), null);
+    assert.equal(findSamePlace({ name: "모모스커피", address: "부산 금정구 장전동" }, [cafe]), null);
+  });
+  test("이름이 일부만 같으면 주소까지 같아야 한다", () => {
     const cafe = place("모모스커피 본점", "부산 금정구 오시게로 20");
     assert.equal(findSamePlace({ name: "모모스커피", address: "부산 금정구 오시게로 20 1층" }, [cafe]), cafe);
     assert.equal(findSamePlace({ name: "모모스커피", address: null }, [cafe]), null);
