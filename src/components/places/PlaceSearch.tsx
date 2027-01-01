@@ -13,7 +13,6 @@
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { searchPlacesWithSource, type PlaceSearchSource } from "@/lib/place-search";
-import { MAX_PHOTOS } from "@/lib/place-photo/types";
 import type { CitySelection, Place } from "@/types";
 import { useDebouncedSearch } from "./use-debounced-search";
 import { PhotoSearchStatus } from "./PhotoSearchStatus";
@@ -180,7 +179,7 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false, categories
           사진으로 장소 찾기
         </button>
         <p id={`${ids}-photo-hint`} className="field-hint">
-          지도 앱의 장소 화면을 캡처해 넣으면 찾아서 담아 드려요(한 번에 {MAX_PHOTOS}장까지).
+          지도 앱의 장소 화면을 캡처해 넣으면 찾아서 담아 드려요.
         </p>
       </div>
 

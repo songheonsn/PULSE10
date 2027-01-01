@@ -9,11 +9,20 @@ const quoted = (places: readonly Place[]) => places.map((place) => `‘${place.n
 
 export function PhotoSearchStatus({ state, isAdded }: { state: PhotoSearchState; isAdded: (place: Place) => boolean }) {
   if (state.status === "idle") return null;
+  // 10장을 넘겨 골랐으면 읽는 동안에도 바로 알린다.
+  const limitNotice = state.skipped > 0 && (
+    <p className="field-error" role="alert">
+      사진은 한 번에 {MAX_PHOTOS}장까지만 넣을 수 있어요. 앞의 {MAX_PHOTOS}장만 찾고 나머지 {state.skipped}장은 뺐어요.
+    </p>
+  );
   if (state.status === "loading") {
     return (
-      <p className="field-hint">
-        사진에서 장소를 찾고 있어요…{state.total > 1 && ` (${state.total}장 중 ${state.finished}장 확인)`}
-      </p>
+      <>
+        {limitNotice}
+        <p className="field-hint">
+          사진에서 장소를 찾고 있어요…{state.total > 1 && ` (${state.total}장 중 ${state.finished}장 확인)`}
+        </p>
+      </>
     );
   }
   const { total, toAdd, already, failures } = state.summary;
@@ -21,6 +30,7 @@ export function PhotoSearchStatus({ state, isAdded }: { state: PhotoSearchState;
   const added = toAdd.filter(isAdded);
   return (
     <>
+      {limitNotice}
       {added.length === 1 && <p className="field-ok">{quoted(added)} 장소를 담았어요.</p>}
       {added.length > 1 && (
         <p className="field-ok">
@@ -38,11 +48,6 @@ export function PhotoSearchStatus({ state, isAdded }: { state: PhotoSearchState;
           {message ?? NO_PLACE_MESSAGE}
         </p>
       ))}
-      {state.skipped > 0 && (
-        <p className="field-hint">
-          한 번에 {MAX_PHOTOS}장까지 찾을 수 있어 나머지 {state.skipped}장은 읽지 않았어요. 다시 넣어 주세요.
-        </p>
-      )}
     </>
   );
 }

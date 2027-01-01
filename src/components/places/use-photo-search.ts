@@ -12,8 +12,8 @@ import type { CitySelection, Place } from "@/types";
 
 export type PhotoSearchState =
   | { status: "idle" }
-  | { status: "loading"; finished: number; total: number }
   /** skipped: 한 번에 넣을 수 있는 수를 넘어 읽지 않은 사진 수 */
+  | { status: "loading"; finished: number; total: number; skipped: number }
   | { status: "done"; summary: PhotoSummary; skipped: number };
 
 interface Options {
@@ -36,18 +36,19 @@ export function usePhotoSearch(options: Options) {
   const start = useCallback(async (chosen: readonly File[]) => {
     const files = chosen.slice(0, MAX_PHOTOS);
     if (files.length === 0) return;
+    const skipped = chosen.length - files.length;
     running.current?.abort();
     const controller = new AbortController();
     running.current = controller;
-    setState({ status: "loading", finished: 0, total: files.length });
+    setState({ status: "loading", finished: 0, total: files.length, skipped });
     const outcomes = await findPlacesInPhotos(files, latest.current.city, controller.signal, (finished) => {
-      if (!controller.signal.aborted) setState({ status: "loading", finished, total: files.length });
+      if (!controller.signal.aborted) setState({ status: "loading", finished, total: files.length, skipped });
     });
     if (controller.signal.aborted) return;
     const { isAdded, onAdd, disabled } = latest.current;
     const summary = summarizePhotos(outcomes, isAdded, !disabled);
     if (summary.toAdd.length > 0) onAdd(summary.toAdd);
-    setState({ status: "done", summary, skipped: chosen.length - files.length });
+    setState({ status: "done", summary, skipped });
   }, []);
 
   /** 끝난 결과를 지운다. 읽는 중이면 그대로 둔다. */
