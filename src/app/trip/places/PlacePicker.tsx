@@ -31,6 +31,9 @@ import { getListedPlaces } from "@/lib/trip";
 import { addPlace, findTripPlaceFor, removePlace, setPlacePinned } from "@/lib/trip-places";
 import type { Place, ScheduleErrorCode, ScheduleResult, TripDraft, Uuid } from "@/types";
 
+/** 무엇을 검색할지 막막할 때 눌러 시작하는 분류 (docs/design.md 고정 문구) */
+const PLACE_CATEGORIES = ["관광지", "맛집", "카페", "시장"] as const;
+
 type GenerateState =
   | { status: "idle" }
   | { status: "pending" }
@@ -125,6 +128,7 @@ export default function PlacePicker({ initialDraft }: { initialDraft: TripDraft 
         city={city}
         isAdded={(place: Place) => findTripPlaceFor(draft, place) !== undefined}
         onAdd={handleAdd}
+        categories={PLACE_CATEGORIES}
         disabled={busy}
       />
       <PlaceMap markers={getListedMarkers(draft)} center={{ lat: trip.city_lat, lng: trip.city_lng }} />
