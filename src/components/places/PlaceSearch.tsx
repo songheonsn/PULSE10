@@ -6,9 +6,10 @@
  * - 여행지 좌표로 제공자가 정해진다(국내 카카오, 해외 Google). 결과 아래에 출처를 표시한다.
  * - 개발용 목록(PLACE_SEARCH_PROVIDER=dev) 결과는 '개발용 데이터'로 눈에 띄게 표시한다.
  * - 검색 중·결과 없음·오류(다시 시도)를 보여 준다.
+ * - 담으면 검색어와 결과를 비우고 담았다고 알린다. 다음 장소는 새로 검색한다.
  * 이미 담긴 장소는 '담김'으로 표시하고 다시 담을 수 없게 한다(중복 판단은 호출하는 화면의 isAdded).
  */
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { searchPlacesWithSource, type PlaceSearchSource } from "@/lib/place-search";
 import type { CitySelection, Place } from "@/types";
 import { useDebouncedSearch } from "./use-debounced-search";
@@ -32,6 +33,10 @@ const SOURCE_LABEL: Record<PlaceSearchSource, string> = {
 export function PlaceSearch({ city, isAdded, onAdd, disabled = false }: PlaceSearchProps) {
   const ids = useId();
   const [query, setQuery] = useState("");
+  /** 방금 담은 장소. 새로 검색하면 지운다. */
+  const [justAdded, setJustAdded] = useState<{ place: Place } | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
   const { state, searchNow, retry } = useDebouncedSearch(query, (q) => searchPlacesWithSource(q, city), {
     scopeKey: `${city.lat},${city.lng}`,
   });
@@ -41,13 +46,27 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false }: PlaceSea
     searchNow();
   }
 
+  function handleAdd(place: Place) {
+    onAdd(place);
+    setQuery("");
+    setJustAdded({ place });
+  }
+
+  // 결과가 사라지면 누른 버튼도 없어진다. 긴 목록 아래쪽에서 담았어도 검색창이 보이게 하고, 초점을 안내로 옮긴다.
+  // 휴대폰 키보드가 올라오지 않도록 입력칸에는 초점을 두지 않는다.
+  useEffect(() => {
+    if (!justAdded) return;
+    formRef.current?.scrollIntoView({ block: "nearest" });
+    statusRef.current?.focus({ preventScroll: true });
+  }, [justAdded]);
+
   const results = state.status === "done" ? state.result.places : [];
   const source = state.status === "done" ? state.result.source : null;
 
   return (
     <section className="place-search" aria-labelledby={`${ids}-title`}>
       <h2 id={`${ids}-title`}>장소 검색</h2>
-      <form className="search-bar" role="search" onSubmit={handleSubmit}>
+      <form ref={formRef} className="search-bar" role="search" onSubmit={handleSubmit}>
         <label htmlFor={`${ids}-query`} className="visually-hidden">
           {city.name}에서 장소 검색
         </label>
@@ -61,14 +80,25 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false }: PlaceSea
           maxLength={60}
           value={query}
           aria-describedby={`${ids}-status`}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setJustAdded(null);
+          }}
         />
         <button type="submit" className="secondary-button" disabled={!query.trim() || state.status === "loading"}>
           검색
         </button>
       </form>
 
-      <div id={`${ids}-status`} aria-live="polite" aria-busy={state.status === "loading" || undefined}>
+      <div
+        ref={statusRef}
+        id={`${ids}-status`}
+        tabIndex={-1}
+        aria-live="polite"
+        aria-busy={state.status === "loading" || undefined}
+      >
+        {/* 담은 뒤 아래 목록에서 지웠으면 안내도 보이지 않는다. */}
+        {justAdded && isAdded(justAdded.place) && <p className="field-ok">‘{justAdded.place.name}’ 장소를 담았어요.</p>}
         {state.status === "loading" && <p className="field-hint">‘{state.query}’ 검색 중…</p>}
         {state.status === "error" && (
           <div className="search-error" role="alert">
@@ -104,7 +134,7 @@ export function PlaceSearch({ city, isAdded, onAdd, disabled = false }: PlaceSea
                     className="add-button"
                     disabled={added || disabled}
                     aria-label={added ? `${place.name} 담김` : `${place.name} 담기`}
-                    onClick={() => onAdd(place)}
+                    onClick={() => handleAdd(place)}
                   >
                     {added ? "담김" : "담기"}
                   </button>
