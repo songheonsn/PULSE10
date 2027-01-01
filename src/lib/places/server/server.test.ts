@@ -70,6 +70,14 @@ describe("장소 검색: 제공자 자동 선택", () => {
     assert.equal(result.places[0].opening_hours, null);
   });
 
+  it("국내 결과는 여행지 안의 장소를 먼저 준다", async () => {
+    const [local] = kakaoKeyword.documents;
+    const outside = { ...local, id: "1", place_name: "양산 해수풀", address_name: "경남 양산시 물금읍" };
+    mockFetch(() => Response.json({ documents: [outside, local] }));
+    const result = await searchPlacesOnServer("해수 local-first", BUSAN);
+    assert.deepEqual(result.places.map((p) => p.name), ["해운대해수욕장", "양산 해수풀"]);
+  });
+
   it("해외 여행지는 Google Text Search (locationRestriction, field mask)", async () => {
     mockFetch(() => Response.json(googleText));
     const result = await searchPlacesOnServer("에펠탑 google-test", PARIS);

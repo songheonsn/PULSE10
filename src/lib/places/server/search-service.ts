@@ -46,8 +46,8 @@ export async function searchPlacesOnServer(
   if (isDevSearchMode()) return { source: "dev", places: searchDevPlaces(query, city) };
 
   const provider = selectPlaceProvider(city);
-  // 좌표를 약 10m 단위로 맞춰 같은 여행지의 같은 검색을 한 캐시로 모은다.
-  const key = `${provider}|${city.lat.toFixed(4)},${city.lng.toFixed(4)}|${normalizeQuery(query)}`;
+  // 좌표를 약 10m 단위로 맞춰 같은 여행지의 같은 검색을 한 캐시로 모은다. 국내 결과는 여행지 이름에 따라 순서가 달라진다.
+  const key = `${provider}|${normalizeQuery(city.name)}|${city.lat.toFixed(4)},${city.lng.toFixed(4)}|${normalizeQuery(query)}`;
   return placeCache.getOrLoad(key, async () => ({
     source: provider,
     places: provider === "kakao" ? await searchKakaoPlaces(query, city) : await searchGooglePlaces(query, city),

@@ -16,6 +16,7 @@ import "server-only";
 import type { CitySelection, IsoTimestamp, Place } from "@/types";
 import { searchBoundsAround } from "../region";
 import type { CitySearchItem, SearchErrorCode } from "../types";
+import { localFirst } from "./local-first";
 import {
   fromGoogleCityDetails,
   fromGooglePlace,
@@ -119,7 +120,7 @@ function isoNow(): IsoTimestamp {
 
 // ─── 장소 검색 (F-02) ────────────────────────────────────────
 
-/** 국내 여행지 안에서 키워드로 장소를 찾는다 (카카오). */
+/** 국내 여행지 안에서 키워드로 장소를 찾는다 (카카오). 옆 지역보다 여행지 안의 장소를 먼저 둔다. */
 export async function searchKakaoPlaces(query: string, city: CitySelection): Promise<Place[]> {
   const key = requireKey("KAKAO_REST_API_KEY", "카카오 장소");
   const { low, high } = searchBoundsAround(city);
@@ -133,7 +134,8 @@ export async function searchKakaoPlaces(query: string, city: CitySelection): Pro
     headers: { Authorization: `KakaoAK ${key}` },
   });
   const fetchedAt = isoNow();
-  const places = (data.documents ?? []).flatMap((doc) => fromKakaoPlace(doc, fetchedAt) ?? []);
+  const documents = localFirst(data.documents ?? [], query, city.name);
+  const places = documents.flatMap((doc) => fromKakaoPlace(doc, fetchedAt) ?? []);
   return uniqueByProviderId(places).slice(0, PLACE_RESULT_LIMIT);
 }
 
